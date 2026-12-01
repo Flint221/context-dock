@@ -24,7 +24,9 @@ pub fn directory_guard(path: &Path) -> Result<File> {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+        // Guard path lookups and renames without requesting directory listing.
+        // macOS allows this for Trash even when listing the folder is denied.
+        options.custom_flags(libc::O_SEARCH | libc::O_NOFOLLOW);
     }
     #[cfg(windows)]
     {

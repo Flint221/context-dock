@@ -17,6 +17,17 @@ pub fn configure(db: &Connection, project: &str, value: bool) -> Result<()> {
     if !exists {
         return Err("Enable Drive publication before choosing automatic recycling.".into());
     }
+    #[cfg(target_os = "macos")]
+    if value && !opted_in(&tx, project)? {
+        // A failed attempt already rolled back to the original path. A new
+        // opt-in permits rechecking it once, without retrying completed moves.
+        tx.execute(
+            "UPDATE drive_recycle SET state='retry_ready' WHERE project_id=?1 AND state='restored'
+             AND error IS NOT NULL AND file_identity LIKE 'macos:%'",
+            [project],
+        )
+        .map_err(error)?;
+    }
     tx.execute("UPDATE drive_projects SET recycle=?2,requested=CASE WHEN ?2 THEN 1 ELSE requested END WHERE project_id=?1",params![project,value]).map_err(error)?;
     tx.execute("INSERT INTO drive_cleanup(project_id,error) VALUES(?1,NULL) ON CONFLICT(project_id) DO UPDATE SET error=NULL",[project]).map_err(error)?;
     if value {
@@ -146,7 +157,7 @@ pub(crate) fn run(
         let hash = old.last_hash.as_deref().unwrap();
         let attempted: bool =
             r.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM drive_recycle WHERE source_id=?1 AND sha256=?2)",
+                "SELECT EXISTS(SELECT 1 FROM drive_recycle WHERE source_id=?1 AND sha256=?2 AND state!='retry_ready')",
                 params![old.id, hash],
                 |row| row.get(0),
             )
@@ -185,7 +196,10 @@ pub(crate) fn run(
             ));
         }
         let recovery_identity = storage::recycle_identity(&file, exfat)?;
-        let id = uuid::Uuid::new_v4().to_string();
+        let id: String = r.db.query_row(
+            "SELECT id FROM drive_recycle WHERE source_id=?1 AND sha256=?2 AND state='retry_ready'",
+            params![old.id, hash], |row| row.get(0),
+        ).optional().map_err(error)?.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let name = safety_name(&id, &old.name);
         let safety_relative = format!(".contextdock/recycle/{id}/{name}");
         let safety = storage::checked(Path::new(&c.root), &safety_relative, true)?;
@@ -195,7 +209,19 @@ pub(crate) fn run(
         hide_staging_folder(&Path::new(&c.root).join(".contextdock"));
         // The intent is durable before any rename. A crash after the rename
         // can restore the exact same identity without guessing or overwriting.
-        r.db.execute("INSERT INTO drive_recycle(id,project_id,document_id,source_id,root,relative,safety_relative,sha256,file_identity,generation,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,p,doc,old.id,c.root,old.relative,safety_relative,hash,recovery_identity,publication::generation(&c),models::now()]).map_err(error)?;
+        let saved=r.db.execute("INSERT INTO drive_recycle(id,project_id,document_id,source_id,root,relative,safety_relative,sha256,file_identity,generation,created_at)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+            ON CONFLICT(source_id,sha256) DO UPDATE SET root=excluded.root,relative=excluded.relative,
+            safety_relative=excluded.safety_relative,file_identity=excluded.file_identity,generation=excluded.generation,
+            created_at=excluded.created_at,state='prepared',bin_receipt=NULL,error=NULL
+            WHERE drive_recycle.state='retry_ready' AND drive_recycle.id=excluded.id",
+            params![id,p,doc,old.id,c.root,old.relative,safety_relative,hash,recovery_identity,publication::generation(&c),models::now()]).map_err(error)?;
+        if saved != 1 {
+            return Err(
+                "The older-file cleanup record changed before staging. The file was kept in place."
+                    .into(),
+            );
+        }
         let moved_identity = {
             let tx = r.db.unchecked_transaction().map_err(error)?;
             // Acquire the write lock before checking the latest settings, so

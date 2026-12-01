@@ -250,6 +250,47 @@ fn drive_recycling_failed_bin_transfer_restores_the_original_without_overwrite()
     );
     assert_eq!(f.saved().state, "synced");
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn drive_recycling_macos_reenabling_retries_a_rolled_back_failure_once() {
+    let f = Fixture::new(&[
+        ("ContextDock_Context_v1.md", b"one"),
+        ("ContextDock_Context_v2.md", b"two"),
+    ]);
+    enable_recycling(&f);
+    let mut bin = FakeBin::new(&f);
+    bin.fail = true;
+    assert!(cleanup(&f, &bin).is_err());
+    assert_eq!(
+        fs::read(f.root.join("ContextDock_Context_v1.md")).unwrap(),
+        b"one"
+    );
+    let record = || {
+        f.registry
+            .db
+            .query_row("SELECT id,state FROM drive_recycle", [], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+    };
+    let (id, state) = record();
+    assert_eq!(state, "restored");
+    assert_eq!(cleanup(&f, &bin).unwrap(), 0);
+    assert_eq!(bin.calls.get(), 1);
+    crate::drive_recycle::configure(&f.registry.db, &f.project, false).unwrap();
+    enable_recycling(&f);
+    assert_eq!(record(), (id.clone(), "retry_ready".into()));
+    bin.fail = false;
+    assert_eq!(cleanup(&f, &bin).unwrap(), 1);
+    assert_eq!(record(), (id, "recycled".into()));
+    assert_eq!(bin.calls.get(), 2);
+    assert!(!f.root.join("ContextDock_Context_v1.md").exists());
+    assert_eq!(
+        fs::read(f.root.join("ContextDock_Context_v2.md")).unwrap(),
+        b"two"
+    );
+}
 #[test]
 #[cfg_attr(
     not(any(windows, target_os = "macos")),
