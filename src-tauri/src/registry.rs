@@ -135,7 +135,9 @@ impl Registry {
         let store = std::fs::canonicalize(path.parent().unwrap_or(Path::new(".")))
             .map_err(|e| format!("Application storage cannot be resolved: {e}"))?;
         let registry = Self { db, store };
-        crate::drive_recycle::recover(&registry)?;
+        if cfg!(any(windows, test)) {
+            crate::drive_recycle::recover(&registry)?;
+        }
         let _ = registry.purge_forgotten_snapshots();
         Ok(registry)
     }
@@ -364,7 +366,7 @@ impl Registry {
             })
             .unwrap_or_else(|_| "system".into());
         Ok(Snapshot {
-            local_only: crate::LOCAL_ONLY,
+            is_mac: crate::MAC,
             projects,
             documents,
             theme,

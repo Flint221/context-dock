@@ -8,12 +8,10 @@ export function RemoveProject({
   project,
   close,
   removed,
-  localOnly = false,
 }: {
   project: { id: string; name: string };
   close: () => void;
   removed: (snapshot: Snapshot) => void;
-  localOnly?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -47,12 +45,12 @@ export function RemoveProject({
     >
       <p>
         Remove <strong>{project.name}</strong> from ContextDock and stop its
-        {localOnly ? "monitoring?" : "monitoring and publication?"}
+        monitoring and publication?
       </p>
       <p>
-        {localOnly
-          ? "Your files and saved history stay in place. Registering this folder again starts with monitoring off."
-          : "Your local files and cloud copies stay in place. Existing archives and saved chats are also kept. Registering this folder again starts with monitoring and publication off."}
+        Your local files and cloud copies stay in place. Existing archives and
+        saved chats are also kept. Registering this folder again starts with
+        monitoring and publication off.
       </p>
       <div className="toolbar-actions">
         <button

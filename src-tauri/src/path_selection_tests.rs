@@ -20,7 +20,7 @@ fn mac_paths_keep_literal_names_and_pending_selection_across_case_renames() {
     let mut r = Registry::open(&t.path().join("app/registry.db")).unwrap();
     let id = r.add("Project", root.to_str().unwrap()).unwrap();
     assert_eq!(
-        serde_json::to_value(r.snapshot().unwrap()).unwrap()["localOnly"],
+        serde_json::to_value(r.snapshot().unwrap()).unwrap()["isMac"],
         true
     );
     r.configure_tracking(&id, true, false, vec![]).unwrap();

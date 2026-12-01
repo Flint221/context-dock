@@ -34,7 +34,7 @@ pub struct Document {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    pub local_only: bool,
+    pub is_mac: bool,
     pub projects: Vec<Project>,
     pub documents: Vec<Document>,
     pub theme: String,

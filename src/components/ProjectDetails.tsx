@@ -27,10 +27,10 @@ export function ProjectDetails({
   remove,
   refresh,
   tab = "files",
-  localOnly = false,
+  isMac = false,
 }: {
   tab?: ProjectTab;
-  localOnly?: boolean;
+  isMac?: boolean;
   changed: () => Promise<void>;
   project: Project;
   documents: Document[];
@@ -82,7 +82,7 @@ export function ProjectDetails({
               </button>
               <button disabled={busy} onClick={open}>
                 <FolderOpen size={16} />
-                {localOnly ? "Open in Finder" : "Explorer"}
+                {isMac ? "Open in Finder" : "Explorer"}
               </button>
               <button disabled={busy} onClick={rename}>
                 <Pencil size={16} />
@@ -127,7 +127,6 @@ export function ProjectDetails({
         <details className="panel" open={!project.trackingEnabled}>
           <summary>Choose files and folders</summary>
           <FolderTree
-            localOnly={localOnly}
             key={`paths:${project.id}`}
             project={project.id}
             changed={changed}
@@ -138,7 +137,6 @@ export function ProjectDetails({
         </details>
         {!folderLost && (
           <LatestDocuments
-            localOnly={localOnly}
             key={`tracking:${project.id}`}
             project={project}
             changed={changed}
@@ -152,7 +150,11 @@ export function ProjectDetails({
           id="project-panel-cloud"
           aria-labelledby="project-tab-cloud"
         >
-          <DrivePanel key={`drive:${project.id}`} project={project.id} />
+          <DrivePanel
+            key={`drive:${project.id}`}
+            project={project.id}
+            supportsRecycling={!isMac}
+          />
         </div>
       )}
       {folderLost && tab !== "files" && (

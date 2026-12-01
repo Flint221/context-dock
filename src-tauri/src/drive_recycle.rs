@@ -79,6 +79,9 @@ pub fn after_publication(
     parent: &str,
     api: &dyn DriveApi,
 ) -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
     let result = run(r, p, a, doc, parent, api, &crate::recycle_bin::NativeBin);
     match result {
         Err(failure) => {

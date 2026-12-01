@@ -223,14 +223,12 @@ export function FolderTree({
   unavailable = false,
   onSelection,
   refreshKey,
-  localOnly = false,
 }: {
   project: string;
   changed: () => Promise<void>;
   unavailable?: boolean;
   refreshKey?: string | null;
   onSelection?: (view: PathSelectionView | null) => void;
-  localOnly?: boolean;
 }) {
   const [view, setView] = useState<PathSelectionView | null>(null);
   const [draft, setDraft] = useState<PathRule[]>([]);
@@ -303,7 +301,7 @@ export function FolderTree({
     const release = beginOperation(`cloud:${project}`);
     if (!release) {
       setError(
-        "Another folder action is running. Wait for it to finish, then save again.",
+        "Another cloud or folder action is running. Wait for it to finish, then save again.",
       );
       return false;
     }
@@ -340,9 +338,7 @@ export function FolderTree({
         setDraft(current.exclusions);
       }
       setNotice(
-        localOnly
-          ? "Folder selection saved. Excluded folders also cover future files."
-          : "Folder selection saved. Selected files are monitored and published when enabled. Excluded folders also cover future files.",
+        "Folder selection saved. Selected files are monitored and published when enabled. Excluded folders also cover future files.",
       );
       try {
         await changed();
@@ -357,7 +353,7 @@ export function FolderTree({
       release();
       if (mounted.current) setBusy(false);
     }
-  }, [view, draft, project, changed, unavailable, literalPaths, localOnly]);
+  }, [view, draft, project, changed, unavailable, literalPaths]);
   useLayoutEffect(
     () =>
       guard.register(`paths:${project}`, {
@@ -403,7 +399,9 @@ export function FolderTree({
     if (!forgetPlan || dirty) return;
     const release = beginOperation(`cloud:${project}`);
     if (!release) {
-      setError("Another folder action is running. Wait for it to finish.");
+      setError(
+        "Another cloud or folder action is running. Wait for it to finish.",
+      );
       return;
     }
     setBusy(true);
@@ -417,9 +415,7 @@ export function FolderTree({
       );
       setForgetPlan(null);
       setNotice(
-        localOnly
-          ? "Missing path excluded from tracking. Existing files and history are kept."
-          : "Missing path excluded from tracking. Existing files, archives and cloud copies are kept.",
+        "Missing path excluded from tracking. Existing files, archives and cloud copies are kept.",
       );
       if (warnings.length) setError(warnings.join(" "));
       try {
@@ -445,34 +441,24 @@ export function FolderTree({
             <Folder size={18} /> Folder structure and selection
           </h2>
           <p>
-            {localOnly
-              ? "Checkboxes control monitoring."
-              : "Checkboxes control monitoring and Drive publication."}{" "}
-            Changes take effect only after Save changes.
+            Checkboxes control monitoring and Drive publication. Changes take
+            effect only after Save changes.
           </p>
         </div>
         {dirty && <span className="badge warning">Unsaved changes</span>}
       </div>
       <p>
         Unchecking a folder excludes everything inside it, including future
-        files.{" "}
-        {localOnly
-          ? "Local files stay in place."
-          : "Local files and existing cloud copies stay in place."}
+        files. Local files and existing cloud copies stay in place.
       </p>
       <p>
         New documents are excluded until selected and saved. Checked paths
-        follow your{" "}
-        {localOnly ? "monitoring" : "monitoring and Drive publication"}{" "}
-        settings.
+        follow your monitoring and Drive publication settings.
       </p>
       <p>
         Deleted a file intentionally? Use Forget beside its Missing badge to
-        stop tracking that missing path.{" "}
-        {localOnly
-          ? "Its saved history is kept."
-          : "Its saved material and cloud copy are kept."}{" "}
-        Save or discard checkbox changes first.
+        stop tracking that missing path. Its saved material and cloud copy are
+        kept. Save or discard checkbox changes first.
       </p>
       {error && <p role="alert">{error}</p>}
       {unavailable && (
@@ -544,12 +530,9 @@ export function FolderTree({
             <strong>{forgetPlan.path}</strong>
           </p>
           <p>
-            Stop tracking this missing path?{" "}
-            {localOnly
-              ? "Its saved history is kept."
-              : "Its existing files, archives, saved chats and cloud copies are kept."}{" "}
-            If it reappears, include it in the folder selection to resume with
-            the same document identity.
+            Stop tracking this missing path? Its existing files, archives, saved
+            chats and cloud copies are kept. If it reappears, include it in the
+            folder selection to resume with the same document identity.
           </p>
           {forgetPlan.blockers.map((message) => (
             <p role="alert" className="error-text" key={message}>

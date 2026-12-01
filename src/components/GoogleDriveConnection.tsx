@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { drive, type DriveConnection } from "../drive";
 import { beginOperation } from "../operations";
 
-export function GoogleDriveConnection() {
+export function GoogleDriveConnection({ isMac = false }: { isMac?: boolean }) {
   const [connection, setConnection] = useState<DriveConnection | null>(null);
   const [action, setAction] = useState("");
   const [message, setMessage] = useState("");
@@ -219,7 +219,8 @@ export function GoogleDriveConnection() {
       )}
       <p>
         ContextDock requests access to files it creates or you explicitly
-        authorize. Credentials stay in Windows Credential Manager. Disconnecting
+        authorize. Credentials stay in{" "}
+        {isMac ? "macOS Keychain" : "Windows Credential Manager"}. Disconnecting
         removes the saved sign-in and requests Google revocation; it keeps your
         cloud files.
       </p>

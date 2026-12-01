@@ -1,4 +1,4 @@
-//! Secrets exist only in transient native memory and the user's Windows vault.
+//! Secrets stay in native memory and the platform credential vault.
 use zeroize::Zeroizing;
 pub fn validate(key: String) -> Result<Zeroizing<String>, String> {
     let key = Zeroizing::new(key);
@@ -63,15 +63,54 @@ mod windows {
 }
 #[cfg(windows)]
 pub use windows::*;
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use security_framework::passwords::{
+        delete_generic_password, generic_password, set_generic_password, PasswordOptions,
+    };
+    const ACCOUNT: &str = "ContextDock";
+    const ITEM_NOT_FOUND: i32 = -25300;
+
+    pub fn read_named(service: &str) -> Result<Option<Zeroizing<String>>, String> {
+        match generic_password(PasswordOptions::new_generic_password(service, ACCOUNT)) {
+            Ok(bytes) => {
+                let bytes = Zeroizing::new(bytes);
+                let value = std::str::from_utf8(&bytes)
+                    .map_err(|_| "The saved Keychain credential is invalid.")?;
+                Ok(Some(Zeroizing::new(value.to_owned())))
+            }
+            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(None),
+            Err(error) => Err(format!(
+                "Could not read the ContextDock Keychain item ({error})."
+            )),
+        }
+    }
+    pub fn save_named(service: &str, value: &str) -> Result<(), String> {
+        set_generic_password(service, ACCOUNT, value.as_bytes())
+            .map_err(|error| format!("Could not save the ContextDock Keychain item ({error})."))
+    }
+    pub fn delete_named(service: &str) -> Result<(), String> {
+        match delete_generic_password(service, ACCOUNT) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == ITEM_NOT_FOUND => Ok(()),
+            Err(error) => Err(format!(
+                "Could not remove the ContextDock Keychain item ({error})."
+            )),
+        }
+    }
+}
+#[cfg(target_os = "macos")]
+pub use macos::*;
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn read_named(_: &str) -> Result<Option<Zeroizing<String>>, String> {
     Ok(None)
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn save_named(_: &str, _: &str) -> Result<(), String> {
     Err("Windows Credential Manager is required.".into())
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn delete_named(_: &str) -> Result<(), String> {
     Ok(())
 }

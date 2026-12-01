@@ -55,7 +55,7 @@ export interface PathSelectionView {
   cloudPending: number;
 }
 export interface Snapshot {
-  localOnly?: boolean;
+  isMac?: boolean;
   projects: Project[];
   documents: Document[];
   theme: Theme;

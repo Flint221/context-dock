@@ -182,8 +182,6 @@ function Workspace() {
     }
   }
   const project = data.projects.find((p) => p.id === selected);
-  const localOnly = data.localOnly ?? false;
-  const activeTab = localOnly ? "files" : projectTab;
   async function showProject(p: Project) {
     guard.request(() => {
       setPage("projects");
@@ -242,11 +240,7 @@ function Workspace() {
             <ShieldCheck size={17} />
             <span>
               Local by design
-              <small>
-                {localOnly
-                  ? "Latest files on this Mac."
-                  : "Latest files, optional Drive publishing."}
-              </small>
+              <small>Latest files, optional Drive publishing.</small>
             </span>
           </div>
         </aside>
@@ -263,8 +257,7 @@ function Workspace() {
                   <h1>{project.name}</h1>
                 </div>
                 <ProjectTabs
-                  tab={activeTab}
-                  localOnly={localOnly}
+                  tab={projectTab}
                   select={(tab) => {
                     if (tab !== projectTab)
                       guard.request(() => {
@@ -299,7 +292,7 @@ function Workspace() {
             </span>
           </header>
           <div className="content">
-            {!localOnly && desktopStatus?.uploadsPaused && (
+            {desktopStatus?.uploadsPaused && (
               <div role="status" className="banner warning">
                 {desktopStatus.batterySaverActive &&
                 desktopStatus.pauseOnBatterySaver !== false &&
@@ -372,15 +365,11 @@ function Workspace() {
                         : page === "settings"
                           ? "Make ContextDock feel at home."
                           : page === "review"
-                            ? localOnly
-                              ? "Review new files before they join tracking."
-                              : "Review new files before they join tracking and Drive publication."
+                            ? "Review new files before they join tracking and Drive publication."
                             : page === "processes"
                               ? "See what’s running locally. Preview it, identify it, and stop it when you’re done."
                               : project
-                                ? localOnly
-                                  ? "Track the latest documents in your project folder."
-                                  : "Track the latest documents and their verified Drive copies."
+                                ? "Track the latest documents and their verified Drive copies."
                                 : "Existing folders. Independent documents. One place to find them."}
                     </p>
                   </div>
@@ -428,7 +417,6 @@ function Workspace() {
                 </section>
               ) : page === "review" ? (
                 <PendingApprovals
-                  localOnly={localOnly}
                   project={reviewProject}
                   openProject={(id) => {
                     setSelected(id);
@@ -438,7 +426,7 @@ function Workspace() {
                 />
               ) : page === "settings" ? (
                 <SettingsView
-                  localOnly={localOnly}
+                  isMac={data.isMac}
                   openTools={() => guard.request(() => setPage("processes"))}
                   theme={data.theme}
                   busy={busy}
@@ -446,9 +434,9 @@ function Workspace() {
                 />
               ) : page === "projects" && project ? (
                 <ProjectDetails
+                  isMac={data.isMac}
                   key={project.id}
-                  tab={activeTab}
-                  localOnly={localOnly}
+                  tab={projectTab}
                   project={project}
                   changed={load}
                   documents={data.documents.filter(
@@ -515,11 +503,7 @@ function Workspace() {
           </div>
           <footer>
             <span>ContextDock {version}</span>
-            <span>
-              {localOnly
-                ? "Apple Silicon · Local tracking"
-                : "Latest files · Optional verified Drive publication"}
-            </span>
+            <span>Latest files · Optional verified Drive publication</span>
           </footer>
         </main>
         {adding && (
@@ -541,7 +525,6 @@ function Workspace() {
         )}
         {editing === "remove" && project && (
           <RemoveProject
-            localOnly={localOnly}
             project={project}
             close={() => setEditing(null)}
             removed={(snapshot) => {

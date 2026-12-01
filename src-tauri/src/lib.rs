@@ -99,8 +99,7 @@ mod tracking_tests;
 mod versioning;
 use models::Snapshot;
 use registry::Registry;
-pub(crate) const LOCAL_ONLY: bool = cfg!(target_os = "macos");
-pub(crate) const LOCAL_ONLY_ERROR: &str = "This Mac build tracks files locally.";
+pub(crate) const MAC: bool = cfg!(target_os = "macos");
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},

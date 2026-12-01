@@ -8,19 +8,19 @@ export function SettingsView({
   busy,
   changeTheme,
   openTools,
-  localOnly = false,
+  isMac = false,
 }: {
   theme: Theme;
   busy: boolean;
   changeTheme: (theme: Theme) => void;
   openTools?: () => void;
-  localOnly?: boolean;
+  isMac?: boolean;
 }) {
   return (
     <>
-      <DesktopSettings localOnly={localOnly} />
-      {!localOnly && <GoogleDriveConnection />}
-      {!localOnly && openTools && (
+      <DesktopSettings isMac={isMac} />
+      <GoogleDriveConnection isMac={isMac} />
+      {!isMac && openTools && (
         <details className="panel">
           <summary>Optional tools</summary>
           <button onClick={openTools}>Current processes</button>
@@ -55,14 +55,13 @@ export function SettingsView({
           <h2>About ContextDock</h2>
           <p>Version {version}</p>
           <p>
-            {localOnly
-              ? "Monitor selected project files and group numbered versions on this Mac."
-              : "Monitor selected project files, group filename versions and publish verified latest copies to your Google Drive when enabled."}
+            Monitor selected project files, group filename versions and publish
+            verified latest copies to your Google Drive when enabled.
           </p>
           <p>
             Registrations, file identities and preferences stay on this
             computer. Monitoring operates only while ContextDock is running,
-            {localOnly
+            {isMac
               ? "including in the menu bar. Use Quit ContextDock to stop monitoring."
               : "including in the system tray. Use Exit in the tray menu to fully quit."}{" "}
             Existing archives and saved chats are preserved. New tracking does

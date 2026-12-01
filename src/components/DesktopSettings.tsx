@@ -2,11 +2,7 @@ import { useEffect, useState } from "react";
 import { Bell, Monitor, Pause, Play } from "lucide-react";
 import { desktop, type DesktopStatus } from "../services/desktop";
 import { processes } from "../services/processes";
-export function DesktopSettings({
-  localOnly = false,
-}: {
-  localOnly?: boolean;
-}) {
+export function DesktopSettings({ isMac = false }: { isMac?: boolean }) {
   const [status, setStatus] = useState<DesktopStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,17 +62,17 @@ export function DesktopSettings({
   return (
     <section
       className="panel settings desktop-settings"
-      aria-label={localOnly ? "Background" : "Background and notifications"}
+      aria-label={isMac ? "Background" : "Background and notifications"}
     >
       <Monitor size={23} />
       <div>
-        <h2>{localOnly ? "Background" : "Background & Windows startup"}</h2>
+        <h2>{isMac ? "Background" : "Background & Windows startup"}</h2>
         <p>
-          {localOnly
+          {isMac
             ? "Keep tracking selected files from the menu bar. Quit ContextDock to stop background work."
             : "Keep approved documents current while ContextDock lives in your system tray. Exit from the tray menu stops background work."}
         </p>
-        {!localOnly && !desktop.native() && (
+        {!isMac && !desktop.native() && (
           <p>
             These controls are available in the installed Windows application.
           </p>
@@ -102,7 +98,34 @@ export function DesktopSettings({
             Keep running when closed
           </label>
         )}
-        {status && !localOnly && (
+        {status && (
+          <>
+            <button
+              disabled={busy || !desktop.native()}
+              onClick={() =>
+                void change(
+                  "uploadsPaused",
+                  !(status.uploadsManuallyPaused ?? status.uploadsPaused),
+                )
+              }
+            >
+              {(status.uploadsManuallyPaused ?? status.uploadsPaused) ? (
+                <Play size={16} />
+              ) : (
+                <Pause size={16} />
+              )}{" "}
+              {(status.uploadsManuallyPaused ?? status.uploadsPaused)
+                ? "Resume background uploads"
+                : "Pause background uploads"}
+            </button>
+            <p>
+              Pausing keeps local tracking running and retains cloud data.
+              Pending publication stays queued until uploads resume. Each
+              project’s saved publication settings still apply.
+            </p>
+          </>
+        )}
+        {status && !isMac && (
           <>
             <label className="desktop-toggle">
               <input
@@ -175,29 +198,6 @@ export function DesktopSettings({
               (Windows + N).
             </p>
             {notificationTest && <p role="status">{notificationTest}</p>}
-            <button
-              disabled={busy || !desktop.native()}
-              onClick={() =>
-                void change(
-                  "uploadsPaused",
-                  !(status.uploadsManuallyPaused ?? status.uploadsPaused),
-                )
-              }
-            >
-              {(status.uploadsManuallyPaused ?? status.uploadsPaused) ? (
-                <Play size={16} />
-              ) : (
-                <Pause size={16} />
-              )}{" "}
-              {(status.uploadsManuallyPaused ?? status.uploadsPaused)
-                ? "Resume background uploads"
-                : "Pause background uploads"}
-            </button>
-            <p>
-              Pausing keeps local tracking running and retains cloud data.
-              Pending publication stays queued until uploads resume. Each
-              project’s saved publication settings still apply.
-            </p>
             <label className="desktop-toggle">
               <input
                 type="checkbox"

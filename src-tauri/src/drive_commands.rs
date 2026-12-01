@@ -44,9 +44,6 @@ pub struct Connection {
 }
 #[tauri::command]
 pub async fn drive_status(state: tauri::State<'_, DriveRuntime>) -> Result<Connection, String> {
-    if crate::LOCAL_ONLY {
-        return Err(crate::LOCAL_ONLY_ERROR.into());
-    }
     let connecting = state
         .pending
         .lock()
@@ -104,9 +101,6 @@ pub async fn drive_action(
     path: Option<String>,
     project: Option<String>,
 ) -> Result<(), String> {
-    if crate::LOCAL_ONLY {
-        return Err(crate::LOCAL_ONLY_ERROR.into());
-    }
     let gate = state.gate.clone();
     let pending = state.pending.clone();
     let error = state.error.clone();
@@ -316,8 +310,19 @@ fn open_browser(url: &str) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        Err("Google Drive sign-in currently requires Windows.".into())
+        let opened = std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .output()
+            .is_ok_and(|result| result.status.success());
+        if !opened {
+            return Err("Could not open your default browser for Google sign-in.".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Err("Google Drive sign-in is unavailable on this platform.".into())
     }
 }

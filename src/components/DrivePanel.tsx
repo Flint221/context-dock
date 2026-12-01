@@ -4,7 +4,13 @@ import { beginOperation } from "../operations";
 import { date } from "../format";
 import { registry } from "../services/registry";
 
-export function DrivePanel({ project }: { project: string }) {
+export function DrivePanel({
+  project,
+  supportsRecycling = true,
+}: {
+  project: string;
+  supportsRecycling?: boolean;
+}) {
   const [view, setView] = useState<DriveProject | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -288,50 +294,54 @@ export function DrivePanel({ project }: { project: string }) {
               Older-file cleanup needs attention: {view.cleanupError}
             </p>
           )}
-          <details>
-            <summary>Optional local cleanup</summary>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={view.recycle}
-                disabled={
-                  cleanupBusy ||
-                  (!view.recycle && (busy || !view.connected || !view.enabled))
-                }
-                onChange={(e) => {
-                  void setRecycling(e.target.checked);
-                }}
-              />
-              Recycle unchanged older local versions
-            </label>
-            <p>
-              Off by default. After a fresh Drive readback, clearly numbered
-              older versions of the same family can go to the Windows Recycle
-              Bin. The newest local working file stays in place. Changed or
-              ambiguous files are kept. Automatic recycling supports local fixed
-              NTFS and exFAT drives.
-            </p>
-            <p>
-              Cleanup uses a guarded safety folder inside .contextdock/recycle.
-              Interrupted moves are restored when safe. Restoring from the
-              Windows Recycle Bin returns a file to that safety folder; move it
-              back to its original project location when needed.
-            </p>
-            {view.cleanupError && (
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void run(
-                    () => drive.recoverCleanup(project),
-                    "Interrupted cleanup checked. Available safety files were restored where their original paths were free.",
-                    (next) => !next.cleanupError,
-                  )
-                }
-              >
-                Retry interrupted cleanup
-              </button>
-            )}
-          </details>
+          {supportsRecycling && (
+            <details>
+              <summary>Optional local cleanup</summary>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={view.recycle}
+                  disabled={
+                    cleanupBusy ||
+                    (!view.recycle &&
+                      (busy || !view.connected || !view.enabled))
+                  }
+                  onChange={(e) => {
+                    void setRecycling(e.target.checked);
+                  }}
+                />
+                Recycle unchanged older local versions
+              </label>
+              <p>
+                Off by default. After a fresh Drive readback, clearly numbered
+                older versions of the same family can go to the Windows Recycle
+                Bin. The newest local working file stays in place. Changed or
+                ambiguous files are kept. Automatic recycling supports local
+                fixed NTFS and exFAT drives.
+              </p>
+              <p>
+                Cleanup uses a guarded safety folder inside
+                .contextdock/recycle. Interrupted moves are restored when safe.
+                Restoring from the Windows Recycle Bin returns a file to that
+                safety folder; move it back to its original project location
+                when needed.
+              </p>
+              {view.cleanupError && (
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () => drive.recoverCleanup(project),
+                      "Interrupted cleanup checked. Available safety files were restored where their original paths were free.",
+                      (next) => !next.cleanupError,
+                    )
+                  }
+                >
+                  Retry interrupted cleanup
+                </button>
+              )}
+            </details>
+          )}
         </>
       )}
       {busy && (
