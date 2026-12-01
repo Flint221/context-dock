@@ -196,6 +196,8 @@ async fn set_theme(state: tauri::State<'_, Store>, theme: String) -> Result<(), 
 async fn open_project(state: tauri::State<'_, Store>, id: String) -> Result<(), String> {
     work(state.inner().clone(), move |r| {
         let path = r.path(&id)?;
+        #[cfg(target_os = "macos")]
+        folder_recovery::require_ready(&r.db, &id)?;
         let path = scanner::canonical(&path)?;
         #[cfg(windows)]
         {
@@ -205,7 +207,11 @@ async fn open_project(state: tauri::State<'_, Store>, id: String) -> Result<(), 
                 .map_err(|e| format!("Cannot open File Explorer: {e}"))?;
             Ok(())
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            open_in_finder(&path, false)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = path;
             Err("File Explorer is available on Windows.".into())
@@ -289,11 +295,35 @@ fn open_location(path: &str) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        open_in_finder(path, true)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = path;
         Err("File Explorer is available on Windows.".into())
     }
+}
+#[cfg(target_os = "macos")]
+fn open_in_finder(path: &str, reveal: bool) -> Result<(), String> {
+    let mut command = std::process::Command::new("/usr/bin/open");
+    if reveal {
+        command.arg("-R");
+    } else {
+        command.args(["-a", "Finder"]);
+    }
+    let result = command
+        .arg(path)
+        .output()
+        .map_err(|e| format!("Cannot open Finder: {e}"))?;
+    if !result.status.success() {
+        return Err(format!(
+            "Cannot open this location in Finder: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 struct SessionLock {
     _file: std::fs::File,
@@ -430,6 +460,8 @@ pub fn run() {
             })?;
             app.manage(monitor);
             app.manage(desktop::start(app.handle(), dir.join("contextdock.db"))?);
+            #[cfg(target_os = "macos")]
+            desktop::install_mac_menu(app.handle())?;
             if let Err(e) = desktop::tray(app.handle()) {
                 if let Ok(mut slot) = app.state::<desktop::Runtime>().error.lock() {
                     *slot = Some(format!(
@@ -482,6 +514,16 @@ pub fn run() {
             processes::process_startup_items,
             processes::open_startup_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("ContextDock could not start");
+        .build(tauri::generate_context!())
+        .expect("ContextDock could not start")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = _event
+            {
+                desktop::show(_app);
+            }
+        });
 }

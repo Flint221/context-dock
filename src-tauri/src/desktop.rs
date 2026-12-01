@@ -166,6 +166,33 @@ pub fn request_close(app: &tauri::AppHandle, action: &str) {
     }
     let _ = app.emit("desktop-close", action);
 }
+#[cfg(target_os = "macos")]
+pub fn install_mac_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    let application_menu = items
+        .first()
+        .and_then(|item| item.as_submenu())
+        .expect("Tauri's default macOS menu starts with the application menu");
+    // The default Quit item terminates through AppKit and bypasses the draft
+    // guard. Keep the system menus and route this item's shortcut ourselves.
+    let quit_index = application_menu.items()?.len() - 1;
+    application_menu.remove_at(quit_index)?;
+    application_menu.append(&MenuItem::with_id(
+        app,
+        "contextdock-quit",
+        "Quit ContextDock",
+        true,
+        Some("Cmd+Q"),
+    )?)?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if event.id.as_ref() == "contextdock-quit" {
+            request_close(app, "exit");
+        }
+    });
+    Ok(())
+}
 pub fn start(app: &tauri::AppHandle, path: PathBuf) -> std::io::Result<Runtime> {
     let stop = Arc::new(AtomicBool::new(false));
     let error = Arc::new(Mutex::new(None));
