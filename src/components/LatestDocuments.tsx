@@ -14,10 +14,12 @@ export function LatestDocuments({
   project,
   changed,
   selection,
+  localOnly = false,
 }: {
   project: Project;
   changed: () => Promise<void>;
   selection: PathSelectionView | null;
+  localOnly?: boolean;
 }) {
   const [view, setView] = useState<TrackingView | null>(null);
   const [cloud, setCloud] = useState<DriveProject | null>(null);
@@ -32,15 +34,17 @@ export function LatestDocuments({
     const current = ++sequence.current;
     const [tracking, publication] = await Promise.allSettled([
       registry.tracking(project.id),
-      drive.project(project.id),
+      localOnly ? Promise.resolve(null) : drive.project(project.id),
     ]);
     if (!alive.current || current !== sequence.current) return;
     if (tracking.status === "fulfilled" && tracking.value)
       setView(tracking.value);
     else if (tracking.status === "rejected") setError(String(tracking.reason));
-    setCloudUnknown(publication.status === "rejected" || !publication.value);
+    setCloudUnknown(
+      !localOnly && (publication.status === "rejected" || !publication.value),
+    );
     if (publication.status === "fulfilled") setCloud(publication.value ?? null);
-  }, [project.id]);
+  }, [project.id, localOnly]);
   useEffect(() => {
     alive.current = true;
     let disposed = false;
@@ -55,16 +59,18 @@ export function LatestDocuments({
       .catch((e) => {
         if (alive.current) setError(String(e));
       });
-    void drive
-      .subscribe(project.id, refresh)
-      .then(keep)
-      .catch(() => {});
+    if (!localOnly) {
+      void drive
+        .subscribe(project.id, refresh)
+        .then(keep)
+        .catch(() => {});
+    }
     return () => {
       alive.current = false;
       disposed = true;
       stops.forEach((s) => s());
     };
-  }, [project.id, refresh]);
+  }, [project.id, refresh, localOnly]);
   useEffect(() => {
     void Promise.resolve()
       .then(refresh)
@@ -212,7 +218,7 @@ export function LatestDocuments({
                 <th>Latest document</th>
                 <th>Version</th>
                 <th>Status</th>
-                <th>Last verified in Drive</th>
+                {!localOnly && <th>Last verified in Drive</th>}
                 <th>Location</th>
               </tr>
             </thead>
@@ -244,9 +250,11 @@ export function LatestDocuments({
                         {label}
                       </span>
                     </td>
-                    <td>
-                      {remote?.verifiedAt ? date(remote.verifiedAt) : "—"}
-                    </td>
+                    {!localOnly && (
+                      <td>
+                        {remote?.verifiedAt ? date(remote.verifiedAt) : "—"}
+                      </td>
+                    )}
                     <td>
                       <button
                         disabled={busy || family.sourceStatus !== "available"}

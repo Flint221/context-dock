@@ -265,12 +265,21 @@ pub fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "Exit ContextDock", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &pending, &pause, &settings, &exit])?;
+    let quit_label = if crate::LOCAL_ONLY {
+        "Quit ContextDock"
+    } else {
+        "Exit ContextDock"
+    };
+    let exit = MenuItem::with_id(app, "exit", quit_label, true, None::<&str>)?;
+    let menu = if crate::LOCAL_ONLY {
+        Menu::with_items(app, &[&open, &pending, &settings, &exit])?
+    } else {
+        Menu::with_items(app, &[&open, &pending, &pause, &settings, &exit])?
+    };
     let mut builder = TrayIconBuilder::with_id("contextdock")
         .tooltip("ContextDock · Running in background")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(crate::LOCAL_ONLY)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
             "review" => navigate(app, json!({"page":"review","project":null})),
@@ -303,14 +312,16 @@ pub fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|icon, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
+            if !crate::LOCAL_ONLY
+                && matches!(
+                    event,
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    }
+                )
+            {
                 show(icon.app_handle());
             }
         });
@@ -430,7 +441,7 @@ fn background_tick(
 ) -> Result<()> {
     let entries = review::pending(db)?;
     let total = entries.len();
-    let paused = uploads_paused(db);
+    let paused = !crate::LOCAL_ONLY && uploads_paused(db);
     let signature = serde_json::to_string(&json!([entries, paused, battery_saver_active()]))
         .map_err(|e| e.to_string())?;
     if signature != *old {
@@ -441,11 +452,13 @@ fn background_tick(
         let _ = items
             .pending
             .set_text(format!("Pending approvals ({total})"));
-        let _ = items.pause.set_text(if paused {
-            "Resume uploads"
-        } else {
-            "Pause uploads"
-        });
+        if !crate::LOCAL_ONLY {
+            let _ = items.pause.set_text(if paused {
+                "Resume uploads"
+            } else {
+                "Pause uploads"
+            });
+        }
     }
     let projects = project_problems(db)?;
     let problems = projects
@@ -457,6 +470,9 @@ fn background_tick(
             "ContextDock · {total} pending · {problems} problems{}",
             if paused { " · Uploads paused" } else { "" }
         )));
+    }
+    if crate::LOCAL_ONLY {
+        return Ok(());
     }
     let now = chrono::Utc::now().timestamp();
     let active = foreground(app);
@@ -556,6 +572,9 @@ fn background_tick(
 }
 #[tauri::command]
 pub async fn desktop_test_notification(app: tauri::AppHandle) -> Result<String> {
+    if crate::LOCAL_ONLY {
+        return Err("Desktop notifications are unavailable in this Mac build.".into());
+    }
     let handle = app.clone();
     let delivery = tauri::async_runtime::spawn_blocking(move || {
         notifications::send(
@@ -595,7 +614,21 @@ pub async fn desktop_read(state: tauri::State<'_, Store>, app: tauri::AppHandle)
         .ok()
         .and_then(|e| e.clone());
     let native_error = native_error.or(notification_error);
-    crate::work(state.inner().clone(),move|r|Ok(json!({"keepRunning":review::preference(&r.db,"desktop.keep_running",true),"approvalNotifications":review::preference(&r.db,"desktop.approval_notifications",true),"problemNotifications":review::preference(&r.db,"desktop.problem_notifications",true),"uploadsPaused":uploads_paused(&r.db),"uploadsManuallyPaused":review::preference(&r.db,"desktop.uploads_paused",false),"pauseOnBatterySaver":review::preference(&r.db,"desktop.pause_on_battery_saver",true),"batterySaverActive":battery_saver_active(),"startupRegistered":startup.registered,"startupEnabled":startup.enabled,"pending":review::pending(&r.db)?.len(),"error":native_error}))).await
+    crate::work(state.inner().clone(), move |r| {
+        Ok(json!({
+            "keepRunning": review::preference(&r.db, "desktop.keep_running", true),
+            "approvalNotifications": review::preference(&r.db, "desktop.approval_notifications", true),
+            "problemNotifications": review::preference(&r.db, "desktop.problem_notifications", true),
+            "uploadsPaused": !crate::LOCAL_ONLY && uploads_paused(&r.db),
+            "uploadsManuallyPaused": review::preference(&r.db, "desktop.uploads_paused", false),
+            "pauseOnBatterySaver": review::preference(&r.db, "desktop.pause_on_battery_saver", true),
+            "batterySaverActive": battery_saver_active(),
+            "startupRegistered": startup.registered,
+            "startupEnabled": startup.enabled,
+            "pending": review::pending(&r.db)?.len(),
+            "error": native_error
+        }))
+    }).await
 }
 #[tauri::command]
 pub async fn desktop_setting(
@@ -604,6 +637,9 @@ pub async fn desktop_setting(
     key: String,
     value: bool,
 ) -> Result<()> {
+    if crate::LOCAL_ONLY && key != "keepRunning" {
+        return Err("This background setting is unavailable in the Mac build.".into());
+    }
     if key == "startup" {
         crate::startup::set(value)?;
     } else {

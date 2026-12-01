@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import { Bell, Monitor, Pause, Play } from "lucide-react";
 import { desktop, type DesktopStatus } from "../services/desktop";
 import { processes } from "../services/processes";
-export function DesktopSettings() {
+export function DesktopSettings({
+  localOnly = false,
+}: {
+  localOnly?: boolean;
+}) {
   const [status, setStatus] = useState<DesktopStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -62,16 +66,17 @@ export function DesktopSettings() {
   return (
     <section
       className="panel settings desktop-settings"
-      aria-label="Background and notifications"
+      aria-label={localOnly ? "Background" : "Background and notifications"}
     >
       <Monitor size={23} />
       <div>
-        <h2>Background &amp; Windows startup</h2>
+        <h2>{localOnly ? "Background" : "Background & Windows startup"}</h2>
         <p>
-          Keep approved documents current while ContextDock lives in your system
-          tray. Exit from the tray menu stops background work.
+          {localOnly
+            ? "Keep tracking selected files from the menu bar. Quit ContextDock to stop background work."
+            : "Keep approved documents current while ContextDock lives in your system tray. Exit from the tray menu stops background work."}
         </p>
-        {!desktop.native() && (
+        {!localOnly && !desktop.native() && (
           <p>
             These controls are available in the installed Windows application.
           </p>
@@ -87,16 +92,18 @@ export function DesktopSettings() {
           </p>
         )}
         {status && (
+          <label className="desktop-toggle">
+            <input
+              type="checkbox"
+              checked={status.keepRunning}
+              disabled={busy || !desktop.native()}
+              onChange={(e) => void change("keepRunning", e.target.checked)}
+            />
+            Keep running when closed
+          </label>
+        )}
+        {status && !localOnly && (
           <>
-            <label className="desktop-toggle">
-              <input
-                type="checkbox"
-                checked={status.keepRunning}
-                disabled={busy || !desktop.native()}
-                onChange={(e) => void change("keepRunning", e.target.checked)}
-              />
-              Keep running when closed
-            </label>
             <label className="desktop-toggle">
               <input
                 type="checkbox"

@@ -8,17 +8,19 @@ export function SettingsView({
   busy,
   changeTheme,
   openTools,
+  localOnly = false,
 }: {
   theme: Theme;
   busy: boolean;
   changeTheme: (theme: Theme) => void;
   openTools?: () => void;
+  localOnly?: boolean;
 }) {
   return (
     <>
-      <DesktopSettings />
-      <GoogleDriveConnection />
-      {openTools && (
+      <DesktopSettings localOnly={localOnly} />
+      {!localOnly && <GoogleDriveConnection />}
+      {!localOnly && openTools && (
         <details className="panel">
           <summary>Optional tools</summary>
           <button onClick={openTools}>Current processes</button>
@@ -30,7 +32,7 @@ export function SettingsView({
           <h2>Appearance</h2>
           <p>Choose a theme for your workspace.</p>
           <p className="motion-preference">
-            Animations follow your Windows reduced-motion preference. Progress
+            Animations follow your system reduced-motion preference. Progress
             and keyboard focus stay visible with motion turned off.
           </p>
           <label>
@@ -53,15 +55,18 @@ export function SettingsView({
           <h2>About ContextDock</h2>
           <p>Version {version}</p>
           <p>
-            Monitor selected project files, group filename versions and publish
-            verified latest copies to your Google Drive when enabled.
+            {localOnly
+              ? "Monitor selected project files and group numbered versions on this Mac."
+              : "Monitor selected project files, group filename versions and publish verified latest copies to your Google Drive when enabled."}
           </p>
           <p>
             Registrations, file identities and preferences stay on this
             computer. Monitoring operates only while ContextDock is running,
-            including in the system tray. Use Exit in the tray menu to fully
-            quit. Existing archives and saved chats are preserved. New tracking
-            does not create permanent historical copies. No telemetry.
+            {localOnly
+              ? "including in the menu bar. Use Quit ContextDock to stop monitoring."
+              : "including in the system tray. Use Exit in the tray menu to fully quit."}{" "}
+            Existing archives and saved chats are preserved. New tracking does
+            not create permanent historical copies. No telemetry.
           </p>
         </div>
       </section>

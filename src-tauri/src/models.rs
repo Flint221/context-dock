@@ -33,6 +33,7 @@ pub struct Document {
 }
 #[derive(Serialize)]
 pub struct Snapshot {
+    pub local_only: bool,
     pub projects: Vec<Project>,
     pub documents: Vec<Document>,
     pub theme: String,

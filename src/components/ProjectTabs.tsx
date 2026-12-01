@@ -7,9 +7,11 @@ const tabs = [
 export function ProjectTabs({
   tab,
   select,
+  localOnly = false,
 }: {
   tab: ProjectTab;
   select: (tab: ProjectTab) => void;
+  localOnly?: boolean;
 }) {
   return (
     <div
@@ -39,20 +41,22 @@ export function ProjectTabs({
         }
       }}
     >
-      {tabs.map(({ id, label, Icon }) => (
-        <button
-          key={id}
-          id={`project-tab-${id}`}
-          role="tab"
-          aria-selected={tab === id}
-          aria-controls={`project-panel-${id}`}
-          tabIndex={tab === id ? 0 : -1}
-          onClick={() => select(id)}
-        >
-          <Icon size={18} />
-          {label}
-        </button>
-      ))}
+      {tabs
+        .filter(({ id }) => !localOnly || id === "files")
+        .map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            id={`project-tab-${id}`}
+            role="tab"
+            aria-selected={tab === id}
+            aria-controls={`project-panel-${id}`}
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => select(id)}
+          >
+            <Icon size={18} />
+            {label}
+          </button>
+        ))}
     </div>
   );
 }

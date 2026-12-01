@@ -364,6 +364,7 @@ impl Registry {
             })
             .unwrap_or_else(|_| "system".into());
         Ok(Snapshot {
+            local_only: crate::LOCAL_ONLY,
             projects,
             documents,
             theme,

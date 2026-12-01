@@ -27,8 +27,10 @@ export function ProjectDetails({
   remove,
   refresh,
   tab = "files",
+  localOnly = false,
 }: {
   tab?: ProjectTab;
+  localOnly?: boolean;
   changed: () => Promise<void>;
   project: Project;
   documents: Document[];
@@ -80,7 +82,7 @@ export function ProjectDetails({
               </button>
               <button disabled={busy} onClick={open}>
                 <FolderOpen size={16} />
-                Explorer
+                {localOnly ? "Open in Finder" : "Explorer"}
               </button>
               <button disabled={busy} onClick={rename}>
                 <Pencil size={16} />
@@ -125,6 +127,7 @@ export function ProjectDetails({
         <details className="panel" open={!project.trackingEnabled}>
           <summary>Choose files and folders</summary>
           <FolderTree
+            localOnly={localOnly}
             key={`paths:${project.id}`}
             project={project.id}
             changed={changed}
@@ -135,6 +138,7 @@ export function ProjectDetails({
         </details>
         {!folderLost && (
           <LatestDocuments
+            localOnly={localOnly}
             key={`tracking:${project.id}`}
             project={project}
             changed={changed}

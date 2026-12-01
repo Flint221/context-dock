@@ -44,6 +44,9 @@ pub struct Connection {
 }
 #[tauri::command]
 pub async fn drive_status(state: tauri::State<'_, DriveRuntime>) -> Result<Connection, String> {
+    if crate::LOCAL_ONLY {
+        return Err(crate::LOCAL_ONLY_ERROR.into());
+    }
     let connecting = state
         .pending
         .lock()
@@ -101,6 +104,9 @@ pub async fn drive_action(
     path: Option<String>,
     project: Option<String>,
 ) -> Result<(), String> {
+    if crate::LOCAL_ONLY {
+        return Err(crate::LOCAL_ONLY_ERROR.into());
+    }
     let gate = state.gate.clone();
     let pending = state.pending.clone();
     let error = state.error.clone();

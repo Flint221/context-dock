@@ -12,9 +12,11 @@ import { useUnsavedChanges } from "../draftGuard";
 export function PendingApprovals({
   project,
   openProject,
+  localOnly = false,
 }: {
   project: string | null;
   openProject: (id: string) => void;
+  localOnly?: boolean;
 }) {
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -105,7 +107,9 @@ export function PendingApprovals({
       setReview(null);
       setSelected([]);
       setNotice(
-        "Review saved. Local files and history are retained; the project’s tracking and cloud settings still apply.",
+        localOnly
+          ? "Review saved. The project’s monitoring settings still apply."
+          : "Review saved. Local files and history are retained; the project’s tracking and cloud settings still apply.",
       );
       await reload();
     } catch (e) {
@@ -138,9 +142,9 @@ export function PendingApprovals({
     <div className="pending-inbox" aria-label="Pending approvals">
       <div className="banner">
         <span>
-          Nothing uploads just because it appears here. Select files and confirm
-          approval. Ignoring keeps them excluded; you can include them later in
-          the folder tree.
+          {!localOnly && "Nothing uploads just because it appears here. "}
+          Select files and confirm approval. Ignoring keeps them excluded; you
+          can include them later in the folder tree.
         </span>
         <button
           disabled={busy}
@@ -324,8 +328,12 @@ export function PendingApprovals({
           </ul>
           <p>
             {review.request.action === "ignore"
-              ? "These files will stay excluded from tracking and Drive publishing. Local files and existing cloud copies are kept."
-              : `These paths become selected. Tracking is ${review.plan.trackingEnabled ? "on" : "off"}; Drive publishing is ${review.plan.cloudEnabled ? "enabled" : "disabled"}. Approval changes file selection only. Uploads follow the saved project policy and any global pause.`}
+              ? localOnly
+                ? "These files will stay excluded from tracking. The files stay in place."
+                : "These files will stay excluded from tracking and Drive publishing. Local files and existing cloud copies are kept."
+              : localOnly
+                ? `These paths become selected. Tracking is ${review.plan.trackingEnabled ? "on" : "off"}.`
+                : `These paths become selected. Tracking is ${review.plan.trackingEnabled ? "on" : "off"}; Drive publishing is ${review.plan.cloudEnabled ? "enabled" : "disabled"}. Approval changes file selection only. Uploads follow the saved project policy and any global pause.`}
           </p>
           <div className="actions">
             <button disabled={busy} onClick={() => setReview(null)}>

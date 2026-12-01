@@ -3,6 +3,7 @@ use crate::registry::Result;
 
 #[derive(Debug, PartialEq)]
 pub enum Delivery {
+    #[cfg_attr(not(windows), allow(dead_code))]
     Submitted,
     Disabled,
 }

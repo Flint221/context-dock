@@ -1,6 +1,7 @@
 //! Recycling is an explicit Shell transfer, never DeleteFile/RemoveItem.
 use std::path::Path;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Volume {
     Ntfs,
     Exfat,

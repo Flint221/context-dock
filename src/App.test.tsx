@@ -236,6 +236,52 @@ beforeEach(() => {
     structuredClone(state),
   );
 });
+it("keeps the Mac workspace local without requesting Drive state", async () => {
+  state.localOnly = true;
+  state.projects = [
+    {
+      id: "p-mac",
+      name: "Mac project",
+      path: "/Volumes/Projects/ContextDock",
+      createdAt: "",
+      status: "available",
+      lastScan: null,
+      scanError: null,
+      documentCount: 0,
+      latestModified: null,
+      trackingEnabled: false,
+      archiveEnabled: false,
+      trackingRevision: 0,
+      folderState: "ready",
+    },
+  ];
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(
+    await screen.findByRole("button", { name: /^Mac project / }),
+  );
+  expect(screen.getByRole("tab", { name: "Files & tracking" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(
+    screen.queryByRole("tab", { name: "Drive publishing" }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByText("Project folder and options"));
+  expect(
+    screen.getByRole("button", { name: "Open in Finder" }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  expect(
+    await screen.findByRole("heading", { name: "Background" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("heading", { name: "Google Drive connection" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("Optional tools")).not.toBeInTheDocument();
+  expect(drive.connection).not.toHaveBeenCalled();
+  expect(drive.project).not.toHaveBeenCalled();
+});
 it("guards real sidebar navigation and reloads saved folder rules on returning to the project", async () => {
   const user = userEvent.setup();
   state.projects = [

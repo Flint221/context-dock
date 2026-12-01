@@ -30,6 +30,15 @@ impl Publisher {
         let gate = Arc::new(Mutex::new(()));
         let stop = Arc::new(AtomicBool::new(false));
         let dirty = Arc::new(AtomicBool::new(true));
+        if crate::LOCAL_ONLY {
+            return Ok(Self {
+                path,
+                gate,
+                stop,
+                dirty,
+                worker: None,
+            });
+        }
         let (worker_path, worker_gate, worker_stop, worker_dirty) =
             (path.clone(), gate.clone(), stop.clone(), dirty.clone());
         let worker = thread::Builder::new()
@@ -84,6 +93,9 @@ pub async fn drive_project_read(
     state: tauri::State<'_, Store>,
     project: String,
 ) -> Result<View, String> {
+    if crate::LOCAL_ONLY {
+        return Err(crate::LOCAL_ONLY_ERROR.into());
+    }
     crate::work(state.inner().clone(), move |registry| {
         registry.path(&project)?;
         let settings: Option<SavedSettings> = registry.db.query_row("SELECT enabled,automatic,recycle,account_id,folder_id,error FROM drive_projects WHERE project_id=?1",[&project],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional().map_err(error)?;
@@ -198,6 +210,9 @@ pub async fn drive_project_action(
     automatic: Option<bool>,
     recycle: Option<bool>,
 ) -> Result<(), String> {
+    if crate::LOCAL_ONLY {
+        return Err(crate::LOCAL_ONLY_ERROR.into());
+    }
     let path = state.path.clone();
     let gate = state.gate.clone();
     let auth_gate = auth.gate.clone();
