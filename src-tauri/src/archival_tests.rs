@@ -70,6 +70,10 @@ impl Fixture {
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn archive_checkbox_round_trip_organizes_old_exports_and_restores_original_locations() {
     let mut f = Fixture::new();
     let versions =
@@ -126,6 +130,10 @@ fn archive_checkbox_round_trip_organizes_old_exports_and_restores_original_locat
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn restore_conflicts_keep_both_files_and_retry_after_restart_without_reenabling_archival() {
     let mut f = Fixture::new();
     f.apply(true);
@@ -170,6 +178,10 @@ fn restore_conflicts_keep_both_files_and_retry_after_restart_without_reenabling_
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn stale_archive_review_and_changed_archive_identity_never_start_unreviewed_moves() {
     let mut f = Fixture::new();
     let review = f.r.archival_review(&f.project, true).unwrap();
@@ -245,6 +257,10 @@ fn snapshot_copy_archives_remain_on_opt_out_without_overwriting_the_current_file
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn initial_archive_consent_finishes_import_before_organizing_and_exclusions_stay_in_place() {
     let mut f = Fixture::new();
     let revision = crate::path_selection::revision(&f.r.db, &f.project).unwrap();
@@ -288,6 +304,10 @@ fn initial_archive_consent_finishes_import_before_organizing_and_exclusions_stay
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn foreign_archive_destination_is_preserved_and_opt_out_does_not_require_deleting_it() {
     let mut f = Fixture::new();
     let review = f.r.archival_review(&f.project, true).unwrap();
@@ -320,6 +340,10 @@ fn foreign_archive_destination_is_preserved_and_opt_out_does_not_require_deletin
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn turning_archival_off_reverses_a_move_that_failed_before_metadata_commit() {
     let mut f = Fixture::new();
     f.apply(true);
@@ -342,6 +366,10 @@ fn turning_archival_off_reverses_a_move_that_failed_before_metadata_commit() {
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn nested_sources_restore_to_their_original_folder_and_silent_setting_rejection_moves_nothing() {
     let mut f = Fixture::new();
     fs::create_dir(f.root.join("nested")).unwrap();
@@ -499,6 +527,10 @@ fn readable_snapshot_copy_names_keep_author_version_separate_from_capture_sequen
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn legacy_uuid_archive_receipt_replays_and_restores_without_rewriting_its_path() {
     let mut f = Fixture::new();
     let versions = f.r.versions(&f.document).unwrap();

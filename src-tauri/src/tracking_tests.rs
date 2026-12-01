@@ -601,6 +601,10 @@ fn initial_grouping_respects_selection_ambiguity_and_identical_bytes() {
 }
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn interrupted_numbered_import_recovers_order_after_restart_without_duplicate_captures() {
     let mut f = Fixture::new(&[
         ("Report_v1.md", "one"),
@@ -784,6 +788,10 @@ fn retained_cloud_or_complex_histories_are_not_silently_regrouped() {
     }
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn confident_new_filename_archives_previous_source_and_retains_family_id() {
     let mut f = Fixture::new(&[("Master_Context_2026-10-08_v1.md", "one")]);
     f.enable(true);
@@ -911,6 +919,10 @@ fn tracking_without_archival_disable_reenable_and_unregistration_retain_history(
     assert_eq!(f.count(&id), 3);
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn changed_old_source_and_destination_collisions_never_move_or_overwrite() {
     let mut f = Fixture::new(&[("Master_v1.md", "one")]);
     f.enable(true);
@@ -1004,6 +1016,10 @@ fn capture_recovers_before_and_after_finalization_without_duplicate_versions() {
     }
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn archive_recovers_after_source_rename_before_database_commit() {
     let mut f = Fixture::new(&[("Master_v1.md", "one")]);
     f.enable(true);
@@ -1038,14 +1054,17 @@ fn preexisting_archive_contents_are_excluded_case_insensitively() {
         ("nested/Old Context Files/history.md", "old"),
     ]);
     assert_eq!(f.r.snapshot().unwrap().documents.len(), 1);
-    f.enable(true);
+    f.enable(cfg!(windows));
     fs::write(f.root.join("Master_v2.md"), "two").unwrap();
     f.scan();
     assert_eq!(
         fs::read_to_string(f.root.join("OLD CONTEXT FILES/unrelated.md")).unwrap(),
         "user owned"
     );
-    assert_eq!(f.r.snapshot().unwrap().documents.len(), 1);
+    assert_eq!(
+        f.r.snapshot().unwrap().documents.len(),
+        if cfg!(windows) { 1 } else { 2 }
+    );
 }
 #[cfg(windows)]
 #[test]
@@ -1192,6 +1211,10 @@ fn archive_edits_do_not_change_snapshots_and_snapshot_collisions_are_non_destruc
     );
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows guarded archive and restore moves"
+)]
 fn pending_archives_resume_only_after_explicit_permission_and_recovery_rejects_unowned_bytes() {
     let mut f = Fixture::new(&[("Master_v1.md", "one")]);
     f.enable(true);

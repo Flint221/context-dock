@@ -103,6 +103,10 @@ fn cleanup(f: &Fixture, bin: &dyn crate::recycle_bin::Bin) -> Result<usize, Stri
     )
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows Recycle Bin and guarded rename"
+)]
 fn drive_recycling_is_opt_in_and_keeps_the_newest_local_file() {
     let f = Fixture::new(&[
         ("ContextDock_Context_v1.md", b"one"),
@@ -193,6 +197,10 @@ fn drive_recycling_requires_a_fresh_matching_cloud_readback() {
     );
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows Recycle Bin and guarded rename"
+)]
 fn drive_recycling_keeps_changed_older_files_and_unsupported_volumes() {
     let f = Fixture::new(&[
         ("ContextDock_Context_v1.md", b"one"),
@@ -214,6 +222,10 @@ fn drive_recycling_keeps_changed_older_files_and_unsupported_volumes() {
     );
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows Recycle Bin and guarded rename"
+)]
 fn drive_recycling_failed_bin_transfer_restores_the_original_without_overwrite() {
     let f = Fixture::new(&[
         ("ContextDock_Context_v1.md", b"one"),
@@ -239,6 +251,10 @@ fn drive_recycling_failed_bin_transfer_restores_the_original_without_overwrite()
     assert_eq!(f.saved().state, "synced");
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows Recycle Bin and guarded rename"
+)]
 fn drive_recycling_restart_restores_a_journaled_safety_file() {
     let mut f = Fixture::new(&[
         ("ContextDock_Context_v1.md", b"one"),
@@ -274,6 +290,10 @@ fn drive_recycling_restart_restores_a_journaled_safety_file() {
     );
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows Recycle Bin and guarded rename"
+)]
 fn drive_recycling_recovery_retains_safety_bytes_when_original_path_is_reoccupied() {
     let f = Fixture::new(&[
         ("ContextDock_Context_v1.md", b"one"),
@@ -318,6 +338,10 @@ fn drive_recycling_recovery_retains_safety_bytes_when_original_path_is_reoccupie
     assert_eq!(f.saved().state, "synced");
 }
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "Requires Windows Recycle Bin and guarded rename"
+)]
 fn drive_recycling_opt_out_after_quarantine_restores_file_before_bin_transfer() {
     let f = Fixture::new(&[
         ("ContextDock_Context_v1.md", b"one"),
