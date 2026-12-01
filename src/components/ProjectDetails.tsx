@@ -153,7 +153,7 @@ export function ProjectDetails({
           <DrivePanel
             key={`drive:${project.id}`}
             project={project.id}
-            supportsRecycling={!isMac}
+            isMac={isMac}
           />
         </div>
       )}

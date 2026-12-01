@@ -335,3 +335,10 @@ fn windows_recycles_one_disposable_file_without_permanent_delete_fallback() {
     assert!(!receipt.is_empty());
     println!("Disposable file reached the Windows Recycle Bin with matching content.");
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn macos_rejects_non_apfs_volumes() {
+    let volume = crate::storage::directory_guard(Path::new("/dev")).unwrap();
+    assert!(macos::check_volume(&volume).unwrap_err().contains("APFS"));
+}

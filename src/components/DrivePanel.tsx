@@ -6,10 +6,10 @@ import { registry } from "../services/registry";
 
 export function DrivePanel({
   project,
-  supportsRecycling = true,
+  isMac = false,
 }: {
   project: string;
-  supportsRecycling?: boolean;
+  isMac?: boolean;
 }) {
   const [view, setView] = useState<DriveProject | null>(null);
   const [busy, setBusy] = useState(false);
@@ -342,54 +342,55 @@ export function DrivePanel({
               Older-file cleanup needs attention: {view.cleanupError}
             </p>
           )}
-          {supportsRecycling && (
-            <details>
-              <summary>Optional local cleanup</summary>
-              <label className="check-row">
-                <input
-                  type="checkbox"
-                  checked={view.recycle}
-                  disabled={
-                    cleanupBusy ||
-                    (!view.recycle &&
-                      (busy || !view.connected || !view.enabled))
-                  }
-                  onChange={(e) => {
-                    void setRecycling(e.target.checked);
-                  }}
-                />
-                Recycle unchanged older local versions
-              </label>
-              <p>
-                Off by default. After a fresh Drive readback, clearly numbered
-                older versions of the same family can go to the Windows Recycle
-                Bin. The newest local working file stays in place. Changed or
-                ambiguous files are kept. Automatic recycling supports local
-                fixed NTFS and exFAT drives.
-              </p>
-              <p>
-                Cleanup uses a guarded safety folder inside
-                .contextdock/recycle. Interrupted moves are restored when safe.
-                Restoring from the Windows Recycle Bin returns a file to that
-                safety folder; move it back to its original project location
-                when needed.
-              </p>
-              {view.cleanupError && (
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () => drive.recoverCleanup(project),
-                      "Interrupted cleanup checked. Available safety files were restored where their original paths were free.",
-                      (next) => !next.cleanupError,
-                    )
-                  }
-                >
-                  Retry interrupted cleanup
-                </button>
-              )}
-            </details>
-          )}
+          <details>
+            <summary>Optional local cleanup</summary>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={view.recycle}
+                disabled={
+                  cleanupBusy ||
+                  (!view.recycle && (busy || !view.connected || !view.enabled))
+                }
+                onChange={(e) => {
+                  void setRecycling(e.target.checked);
+                }}
+              />
+              {isMac
+                ? "Move unchanged older local versions to Trash"
+                : "Recycle unchanged older local versions"}
+            </label>
+            <p>
+              Off by default. After ContextDock checks the latest copy on Drive,
+              eligible numbered older versions go to the{" "}
+              {isMac ? "macOS Trash" : "Windows Recycle Bin"}. The newest
+              working file, changed files, and ambiguous versions stay in place.{" "}
+              {isMac
+                ? "Trash cleanup requires a writable local APFS volume."
+                : "Automatic recycling supports local fixed NTFS and exFAT drives."}
+            </p>
+            <p>
+              ContextDock restores interrupted moves when the original path is
+              free.{" "}
+              {isMac
+                ? "For a completed move, look for the document name in Trash with an added ContextDock suffix. Drag it back to the original project folder and restore its original filename."
+                : "Restoring from the Windows Recycle Bin returns the file to .contextdock/recycle. Move it back to its original project location when needed."}
+            </p>
+            {view.cleanupError && (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () => drive.recoverCleanup(project),
+                    "Interrupted cleanup checked. Available safety files were restored where their original paths were free.",
+                    (next) => !next.cleanupError,
+                  )
+                }
+              >
+                Retry interrupted cleanup
+              </button>
+            )}
+          </details>
         </>
       )}
       {busy && (

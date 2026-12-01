@@ -108,6 +108,24 @@ it("requires an explicit recycling choice and verifies its saved preference", as
   );
   expect(option).not.toBeChecked();
 });
+it("offers macOS Trash as an explicit per-project choice", async () => {
+  state.enabled = true;
+  vi.mocked(drive.recycling).mockImplementation(async (_project, value) => {
+    state.recycle = value;
+  });
+  const user = userEvent.setup();
+  render(<DrivePanel project="sample" isMac />);
+  await user.click(await screen.findByText("Optional local cleanup"));
+  const option = screen.getByRole("checkbox", {
+    name: "Move unchanged older local versions to Trash",
+  });
+  expect(option).not.toBeChecked();
+  expect(screen.getByText(/writable local APFS volume/)).toBeVisible();
+  expect(drive.recycling).not.toHaveBeenCalled();
+  await user.click(option);
+  await waitFor(() => expect(option).toBeChecked());
+  expect(drive.recycling).toHaveBeenCalledWith("sample", true);
+});
 it("does not let a late status read undo a verified recycling preference", async () => {
   state.enabled = true;
   const user = userEvent.setup();

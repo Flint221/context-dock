@@ -93,7 +93,7 @@ pub async fn drive_project_read(
         let root_ready=registry.db.query_row("SELECT root_ready FROM drive_accounts WHERE account_id=?1",[&account],|r|r.get(0)).optional().map_err(crate::registry::error)?.unwrap_or(false);
         let folder_ready=registry.db.query_row("SELECT folder_ready FROM drive_projects WHERE project_id=?1",[&project],|r|r.get(0)).optional().map_err(crate::registry::error)?.unwrap_or(false);
         let schedule_block=registry.db.query_row("SELECT blocked FROM drive_schedule WHERE project_id=?1",[&project],|r|r.get(0)).optional().map_err(crate::registry::error)?.flatten();
-        let cleanup_error=registry.db.query_row("SELECT COALESCE((SELECT error FROM drive_cleanup WHERE project_id=?1),(SELECT COALESCE(error,'An older-file safety move has not finished.') FROM drive_recycle WHERE project_id=?1 AND state IN ('prepared','quarantined','bin_pending','attention') LIMIT 1))",[&project],|r|r.get(0)).map_err(crate::registry::error)?;
+        let cleanup_error=registry.db.query_row("SELECT COALESCE((SELECT error FROM drive_cleanup WHERE project_id=?1),(SELECT COALESCE(error,'An older-file safety move has not finished.') FROM drive_recycle WHERE project_id=?1 AND (NOT ?2 OR file_identity LIKE 'macos:%') AND state IN ('prepared','quarantined','bin_pending','attention') LIMIT 1))",params![project,crate::MAC],|r|r.get(0)).map_err(crate::registry::error)?;
         let mut documents=drive_publish::publications(&registry.db,&project).map_err(|e|e.message)?;
         let blocked=crate::path_selection::blocked_documents(&registry.db,&project)?;
         let hidden=crate::cloud::rows(&registry.db,"SELECT id FROM documents WHERE project_id=?1 AND (merged_into IS NOT NULL OR tracking_state IN ('ignored','grouped_history'))",&[&project])?.into_iter().map(|d|crate::cloud::s(&d,"id").to_string()).collect::<std::collections::HashSet<_>>();
@@ -208,8 +208,8 @@ pub async fn drive_project_action(
     let stop = state.stop.clone();
     let result=tauri::async_runtime::spawn_blocking(move || {
         let registry=open(&path)?;
-        if !cfg!(windows) && ["recycle","recover_cleanup"].contains(&action.as_str()) {
-            return Err("Older-file recycling is available on Windows.".into());
+        if !crate::recycle_bin::SUPPORTED && ["recycle","recover_cleanup"].contains(&action.as_str()) {
+            return Err("Older-file cleanup is unavailable on this platform.".into());
         }
         if action=="recover_cleanup" {
             let _gate=gate.try_lock().map_err(|_|"A publication or cleanup is running. Pause it and retry recovery.")?;
@@ -221,6 +221,12 @@ pub async fn drive_project_action(
             if value {
                 let current=NativeVault.load()?.and_then(|s|s.session.as_ref().map(|s|s.account.id.clone())).ok_or("Connect the project's Google Drive account first.")?;
                 drive_publish::require_enabled(&registry.db,&id,&current).map_err(|e|e.message)?;
+                #[cfg(target_os = "macos")]
+                {
+                    let root=registry.path(&id)?;
+                    let folder=crate::storage::directory_guard(std::path::Path::new(&root))?;
+                    crate::recycle_bin::macos::check_volume(&folder)?;
+                }
             }
             crate::drive_recycle::configure(&registry.db,&id,value)?;
             return Ok(());
