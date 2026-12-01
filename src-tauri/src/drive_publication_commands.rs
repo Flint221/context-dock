@@ -69,6 +69,7 @@ pub struct View {
     automatic: bool,
     recycle: bool,
     connected: bool,
+    handoff: Option<String>,
     account_id: Option<String>,
     folder_id: Option<String>,
     root_ready: bool,
@@ -106,7 +107,8 @@ pub async fn drive_project_read(
                 }
             }
         }
-        Ok(View {enabled,automatic,recycle,connected,account_id:(!account.is_empty()).then_some(account),folder_id,root_ready,folder_ready,error,cleanup_error,blocked:schedule_block,documents})
+        let handoff=drive_publish::handoff(&registry.db,&project).map_err(|e|e.message)?;
+        Ok(View {enabled,automatic,recycle,connected,handoff,account_id:(!account.is_empty()).then_some(account),folder_id,root_ready,folder_ready,error,cleanup_error,blocked:schedule_block,documents})
     }).await
 }
 pub fn open(path: &std::path::Path) -> Result<Registry, String> {
@@ -197,6 +199,7 @@ pub async fn drive_project_action(
     enabled: Option<bool>,
     automatic: Option<bool>,
     recycle: Option<bool>,
+    windows_stopped: Option<bool>,
 ) -> Result<(), String> {
     let path = state.path.clone();
     let gate = state.gate.clone();
@@ -232,7 +235,7 @@ pub async fn drive_project_action(
             if enabled {crate::drive_scheduler::reset(&registry,&id)?;}
             return Ok(());
         }
-        if action!="publish" && action!="create_root" {return Err("Unknown Drive publication action.".into());}
+        if !["publish","create_root","verify_handoff"].contains(&action.as_str()) {return Err("Unknown Drive publication action.".into());}
         let _gate=gate.try_lock().map_err(|_|"Another Drive publication is running. Its latest state will appear here.")?;
         let (account,access)={
             let _auth=auth_gate.lock().map_err(|_|"Google connection unavailable.")?;
@@ -241,6 +244,19 @@ pub async fn drive_project_action(
             let access=drive_auth::access(&NativeVault,&drive_auth::GoogleHttp::new()?,chrono::Utc::now().timestamp())?;
             (account,access)
         };
+        if action=="verify_handoff" {
+            if !crate::MAC || windows_stopped!=Some(true) {
+                return Err("Confirm that Windows publication has stopped for this project before completing the Mac handoff.".into());
+            }
+            let client=GoogleDrive::new(access,|write| {
+                if write {
+                    Err(ApiError::local("Drive handoff verification is read-only."))
+                } else {
+                    Ok(())
+                }
+            }).map_err(|e|e.message)?;
+            return drive_publish::verify_handoff(&registry.db,&id,&account,&client).map_err(|e|e.message);
+        }
         drive_publish::require_enabled(&registry.db,&id,&account).map_err(|e|e.message)?;
         crate::drive_scheduler::reset(&registry,&id)?;
         let documents=drive_publish::eligible_documents(&registry.db,&id).map_err(|e|e.message)?;

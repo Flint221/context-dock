@@ -1,6 +1,6 @@
 [package]
 name = "contextdock"
-version = "0.11.6"
+version = "0.11.7"
 description = "Local-first project document registry"
 authors = ["ContextDock contributors"]
 edition = "2021"
@@ -21,7 +21,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
-rusqlite = { version = "0.38", features = ["bundled", "functions"] }
+rusqlite = { version = "0.38", features = ["backup", "bundled", "functions"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 walkdir = "2"
@@ -40,6 +40,7 @@ base64 = "0.22"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 security-framework = "3.7"
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"

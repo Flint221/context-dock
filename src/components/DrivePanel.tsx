@@ -17,6 +17,7 @@ export function DrivePanel({
   const [message, setMessage] = useState("");
   const [pausing, setPausing] = useState(false);
   const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [windowsStopped, setWindowsStopped] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
   const refresh = useCallback(async () => {
@@ -200,11 +201,58 @@ export function DrivePanel({
               Your local files remain available.
             </p>
           )}
+          {view.handoff && (
+            <section
+              className="banner warning"
+              aria-label="Windows publishing handoff"
+            >
+              {view.handoff === "reauthorize" ? (
+                <p>
+                  Sign in again in Settings using the original Desktop OAuth
+                  client and Google account from Windows.
+                </p>
+              ) : (
+                <>
+                  <p>
+                    Pause publication for this project on Windows and wait for
+                    any active upload to finish. ContextDock will check the
+                    saved Drive folders and files before you can enable
+                    publication here.
+                  </p>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={windowsStopped}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setWindowsStopped(event.target.checked)
+                      }
+                    />
+                    Windows has stopped publishing this project
+                  </label>
+                  <button
+                    disabled={busy || !view.connected || !windowsStopped}
+                    onClick={() =>
+                      void run(
+                        () => drive.verifyHandoff(project),
+                        "Saved Drive links verified. Enable publication here when you are ready.",
+                        (next) => !next.handoff,
+                      )
+                    }
+                  >
+                    Verify imported Drive links
+                  </button>
+                </>
+              )}
+            </section>
+          )}
           <label className="check-row">
             <input
               type="checkbox"
               checked={view.enabled}
-              disabled={busy || (!view.connected && !view.enabled)}
+              disabled={
+                busy || !!view.handoff || (!view.connected && !view.enabled)
+              }
               onChange={(e) => {
                 const enabled = e.target.checked;
                 void run(

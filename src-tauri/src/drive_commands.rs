@@ -134,6 +134,13 @@ pub async fn drive_action(
                 if let Some(saved) = NativeVault.load()? {
                     if let Some(session) = saved.session {
                         let registry = crate::drive_publication_commands::open(&database)?;
+                        if action == "connect" {
+                            crate::drive_publish::handoff_reauthorized(
+                                &registry.db,
+                                &session.account.id,
+                            )
+                            .map_err(|error| error.message)?;
+                        }
                         crate::drive_scheduler::resume_auth(&registry, &session.account.id)?;
                         if action == "pick_project" {
                             crate::drive_scheduler::reset(

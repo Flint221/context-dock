@@ -3,6 +3,7 @@ import type { Theme } from "../types";
 import { version } from "../../package.json";
 import { DesktopSettings } from "./DesktopSettings";
 import { GoogleDriveConnection } from "./GoogleDriveConnection";
+import { WindowsImport } from "./WindowsImport";
 export function SettingsView({
   theme,
   busy,
@@ -20,6 +21,7 @@ export function SettingsView({
     <>
       <DesktopSettings isMac={isMac} />
       <GoogleDriveConnection isMac={isMac} />
+      {isMac && <WindowsImport />}
       {!isMac && openTools && (
         <details className="panel">
           <summary>Optional tools</summary>

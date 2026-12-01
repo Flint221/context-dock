@@ -87,6 +87,9 @@ pub fn require_ready(db: &Connection, id: &str) -> Result<()> {
 pub struct FolderPlan {
     #[serde(skip_serializing)]
     revision: i64,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing)]
+    windows_spellings: Option<crate::windows_import::Spellings>,
     pub path: String,
     pub previous_path: String,
     pub found: usize,
@@ -209,6 +212,17 @@ impl Registry {
             ));
         }
         scan.files.sort_by(|a, b| a.key.cmp(&b.key));
+        #[cfg(target_os = "macos")]
+        let windows_spellings = if crate::windows_import::windows_root(&previous_path) {
+            Some(crate::windows_import::mappings_for(
+                &self.db,
+                id,
+                root,
+                &scan.files,
+            )?)
+        } else {
+            None
+        };
         let files: HashMap<_, _> = scan.files.iter().map(|f| (f.key.clone(), f)).collect();
         let mut q = self.db.prepare("SELECT s.id,s.relative_path,s.last_hash,s.disposition,d.current_version_id FROM source_files s JOIN documents d ON d.id=s.document_id WHERE s.project_id=?1 AND s.disposition NOT IN ('archived','superseded') ORDER BY s.id").map_err(error)?;
         let known = q
@@ -231,6 +245,13 @@ impl Registry {
         let mut observed = vec![];
         let latest = crate::latest_tracking::enabled(&self.db);
         for (_, relative, hash, disposition, _) in &known {
+            #[cfg(target_os = "macos")]
+            let mapped = windows_spellings
+                .as_ref()
+                .map(|names| crate::windows_import::map_path(Some(names), relative))
+                .transpose()?;
+            #[cfg(target_os = "macos")]
+            let relative = mapped.as_ref().unwrap_or(relative);
             if let Some(f) = files.get(&models::key(relative)) {
                 let checked = storage::checked(root, &f.relative, false)?;
                 let mut file = storage::locked_read(&checked.path, false)?;
@@ -278,8 +299,16 @@ impl Registry {
             ])
             .to_string(),
         );
+        #[cfg(target_os = "macos")]
+        let token = if let Some(names) = &windows_spellings {
+            crate::cloud::scope(&serde_json::json!([token, names]).to_string())
+        } else {
+            token
+        };
         Ok(FolderPlan {
             revision,
+            #[cfg(target_os = "macos")]
+            windows_spellings,
             path,
             previous_path,
             found,
@@ -305,6 +334,10 @@ impl Registry {
                 "Folder reassignment could not be verified. The previous registration is retained."
                     .into(),
             );
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(names) = plan.windows_spellings {
+            crate::windows_import::remap_paths(&tx, Some(id), [(id.to_owned(), names)].into())?;
         }
         tx.execute(
             "UPDATE source_files SET hashed_stamp=NULL,hashed_size=NULL WHERE project_id=?1",

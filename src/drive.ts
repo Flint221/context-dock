@@ -25,6 +25,7 @@ export interface DriveProject {
   documents: DrivePublication[];
   cleanupError?: string | null;
   blocked?: string | null;
+  handoff?: "reauthorize" | "verify" | null;
 }
 
 export interface DriveConnection {
@@ -60,6 +61,14 @@ export const drive = {
     invoke<void>("drive_project_action", {
       project,
       action: "publish",
+      enabled: null,
+      automatic: null,
+    }),
+  verifyHandoff: (project: string) =>
+    invoke<void>("drive_project_action", {
+      project,
+      action: "verify_handoff",
+      windowsStopped: true,
       enabled: null,
       automatic: null,
     }),

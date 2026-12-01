@@ -123,3 +123,29 @@ pub fn save(key: &str) -> Result<(), String> {
 pub fn delete() -> Result<(), String> {
     delete_named("ContextDock.OpenAI")
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "Uses a unique disposable item in the host's login Keychain"]
+fn macos_keychain_round_trip() {
+    struct Item(String);
+    impl Drop for Item {
+        fn drop(&mut self) {
+            let _ = delete_named(&self.0);
+        }
+    }
+    let item = Item(format!("ContextDock.KeychainTest.{}", uuid::Uuid::new_v4()));
+    assert!(read_named(&item.0).unwrap().is_none());
+    save_named(&item.0, "disposable test secret").unwrap();
+    assert_eq!(
+        read_named(&item.0).unwrap().unwrap().as_str(),
+        "disposable test secret"
+    );
+    save_named(&item.0, "updated test secret").unwrap();
+    assert_eq!(
+        read_named(&item.0).unwrap().unwrap().as_str(),
+        "updated test secret"
+    );
+    delete_named(&item.0).unwrap();
+    assert!(read_named(&item.0).unwrap().is_none());
+}

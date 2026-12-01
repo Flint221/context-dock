@@ -518,6 +518,61 @@ struct FakeDrive {
     checkpoint: RefCell<Option<Checkpoint>>,
     hidden_folders: RefCell<HashSet<String>>,
 }
+
+#[test]
+fn imported_drive_handoff_checks_ownership_before_reusing_the_saved_file() {
+    let mut f = Fixture::new(&[("ContextDock_Context_v1.md", b"first")]);
+    f.run().unwrap();
+    let original = f.saved();
+    let db = &f.registry.db;
+    let handoff_key = format!("drive.handoff.{}", f.project);
+    db.execute(
+        "INSERT INTO preferences(key,value) VALUES(?1,'reauthorize')",
+        [&handoff_key],
+    )
+    .unwrap();
+    publish::configure(db, &f.project, "account-A", false, false).unwrap();
+    assert!(publish::configure(db, &f.project, "account-A", true, true).is_err());
+    publish::handoff_reauthorized(db, "another-account").unwrap();
+    assert_eq!(
+        publish::handoff(db, &f.project).unwrap().as_deref(),
+        Some("reauthorize")
+    );
+    assert!(publish::verify_handoff(db, &f.project, "account-A", &f.api).is_err());
+    publish::handoff_reauthorized(db, "account-A").unwrap();
+    assert!(publish::verify_handoff(db, &f.project, "another-account", &f.api).is_err());
+    let wrong = "different-installation".into();
+    let previous = f
+        .api
+        .files
+        .borrow_mut()
+        .get_mut(&original.file_id)
+        .unwrap()
+        .0
+        .app_properties
+        .insert("contextdock".into(), wrong)
+        .unwrap();
+    assert!(publish::verify_handoff(db, &f.project, "account-A", &f.api).is_err());
+    assert!(publish::handoff(db, &f.project).unwrap().is_some());
+    f.api
+        .files
+        .borrow_mut()
+        .get_mut(&original.file_id)
+        .unwrap()
+        .0
+        .app_properties
+        .insert("contextdock".into(), previous);
+    publish::verify_handoff(db, &f.project, "account-A", &f.api).unwrap();
+    assert!(publish::handoff(db, &f.project).unwrap().is_none());
+    assert_eq!(f.api.uploads.get(), 1);
+    assert!(publish::require_enabled(db, &f.project, "account-A").is_err());
+    publish::configure(db, &f.project, "account-A", true, false).unwrap();
+    fs::write(f.root.join("ContextDock_Context_v2.md"), "second").unwrap();
+    f.reconcile();
+    f.run().unwrap();
+    assert_eq!(f.saved().file_id, original.file_id);
+    assert_eq!(f.cloud_documents(), 1);
+}
 impl FakeDrive {
     fn missing() -> ApiError {
         ApiError {

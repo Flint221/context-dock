@@ -97,6 +97,8 @@ mod tracking_queries;
 #[cfg(test)]
 mod tracking_tests;
 mod versioning;
+#[cfg(target_os = "macos")]
+mod windows_import;
 use models::Snapshot;
 use registry::Registry;
 pub(crate) const MAC: bool = cfg!(target_os = "macos");
@@ -476,6 +478,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            windows_import::windows_import_inspect,
+            #[cfg(target_os = "macos")]
+            windows_import::windows_import_review,
+            #[cfg(target_os = "macos")]
+            windows_import::windows_import_apply,
             drive_commands::drive_status,
             drive_commands::drive_action,
             drive_commands::drive_cancel,

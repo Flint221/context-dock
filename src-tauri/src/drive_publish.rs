@@ -86,6 +86,7 @@ pub fn configure(
         )
         .map_err(error)?;
     if enabled {
+        require_handoff_complete(&tx, project)?;
         crate::folder_recovery::require_ready(&tx, project)?;
         if !tracking {
             return Err(ApiError::local(
@@ -126,6 +127,7 @@ pub fn configure(
     Ok(())
 }
 pub fn require_enabled(db: &Connection, project: &str, account: &str) -> Result<()> {
+    require_handoff_complete(db, project)?;
     let enabled: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM drive_projects dp JOIN projects p ON p.id=dp.project_id WHERE dp.project_id=?1 AND dp.account_id=?2 AND dp.enabled=1 AND p.tracking_enabled=1 AND p.removed_at IS NULL)",params![project,account],|r|r.get(0)).map_err(error)?;
     if !enabled {
         return Err(ApiError::local(
@@ -133,6 +135,115 @@ pub fn require_enabled(db: &Connection, project: &str, account: &str) -> Result<
         ));
     }
     crate::folder_recovery::require_ready(db, project)?;
+    Ok(())
+}
+
+pub fn handoff(db: &Connection, project: &str) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT value FROM preferences WHERE key=?1",
+        [format!("drive.handoff.{project}")],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| error(e).into())
+}
+
+fn require_handoff_complete(db: &Connection, project: &str) -> Result<()> {
+    if handoff(db, project)?.is_some() {
+        return Err(ApiError::local(
+            "Complete the Windows publishing handoff before enabling Drive for this project.",
+        ));
+    }
+    Ok(())
+}
+
+pub fn handoff_reauthorized(db: &Connection, account: &str) -> Result<()> {
+    db.execute(
+        "UPDATE preferences SET value='verify' WHERE value='reauthorize' AND key IN (
+           SELECT 'drive.handoff.' || project_id FROM drive_projects WHERE account_id=?1
+         )",
+        [account],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+
+pub fn verify_handoff(
+    db: &Connection,
+    project: &str,
+    account: &str,
+    api: &dyn DriveApi,
+) -> Result<()> {
+    if handoff(db, project)?.as_deref() != Some("verify") {
+        return Err(ApiError::local("Sign in again with the original Google account in Settings before reviewing this handoff."));
+    }
+    crate::folder_recovery::require_ready(db, project)?;
+    let (root, folder): (Option<String>, Option<String>) = db.query_row(
+        "SELECT a.root_id,p.folder_id FROM drive_projects p JOIN drive_accounts a ON a.account_id=p.account_id
+         WHERE p.project_id=?1 AND p.account_id=?2", params![project,account],
+         |row| Ok((row.get(0)?,row.get(1)?)),
+    ).optional().map_err(error)?.ok_or_else(|| ApiError::local("Use the same Google account that published this project on Windows."))?;
+    let records = publications(db, project)?;
+    if (folder.is_some() && root.is_none()) || (!records.is_empty() && folder.is_none()) {
+        return Err(ApiError::local(
+            "The Windows backup is missing a Drive folder mapping for this project.",
+        ));
+    }
+    if let Some(root) = root.as_deref() {
+        folder_valid(&api.get(root)?, root, "root")?;
+    }
+    if let (Some(parent), Some(folder)) = (root.as_deref(), folder.as_deref()) {
+        let remote = api.get(folder)?;
+        folder_valid(&remote, folder, parent)?;
+        if remote
+            .app_properties
+            .get("project")
+            .is_some_and(|owner| owner != project)
+        {
+            return Err(ApiError::local(
+                "The mapped Drive folder belongs to a different project.",
+            ));
+        }
+        for record in records {
+            match api.get(&record.file_id) {
+                Ok(file) => owns(
+                    db,
+                    project,
+                    &record.document_id,
+                    folder,
+                    &record.file_id,
+                    &file,
+                )?,
+                Err(e) if e.missing && record.verified_hash.is_none() => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let tx = db.unchecked_transaction().map_err(error)?;
+    if root.is_some() {
+        tx.execute(
+            "UPDATE drive_accounts SET root_ready=1 WHERE account_id=?1 AND root_id=?2",
+            params![account, root],
+        )
+        .map_err(error)?;
+    }
+    if folder.is_some() {
+        tx.execute(
+            "UPDATE drive_projects SET folder_ready=1 WHERE project_id=?1 AND folder_id=?2",
+            params![project, folder],
+        )
+        .map_err(error)?;
+    }
+    let done = tx
+        .execute(
+            "DELETE FROM preferences WHERE key=?1 AND value='verify'",
+            [format!("drive.handoff.{project}")],
+        )
+        .map_err(error)?;
+    if done != 1 {
+        return Err(ApiError::local("The handoff changed. Review it again."));
+    }
+    tx.commit().map_err(error)?;
     Ok(())
 }
 fn properties(
