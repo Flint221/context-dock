@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 concurrency:
   group: macos-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -40,6 +41,7 @@ jobs:
           app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ContextDock.app
           test "$(lipo -archs "$app/Contents/MacOS/contextdock")" = arm64
           codesign --verify --strict "$app"
+          hdiutil verify src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ContextDock-macOS-arm64-dmg

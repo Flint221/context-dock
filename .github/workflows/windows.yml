@@ -35,6 +35,34 @@ jobs:
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Build NSIS setup
         run: npm run tauri -- build --bundles nsis --ci
+      - name: Smoke test the Windows installer
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe')
+          if ($setup.Count -ne 1) { throw 'Expected one Windows installer.' }
+          $installDir = Join-Path $env:RUNNER_TEMP 'ContextDock_Windows_Smoke_v1'
+          $profileDb = Join-Path $env:LOCALAPPDATA 'com.contextdock.desktop\contextdock.db'
+          if (Test-Path $profileDb) { throw 'Expected a fresh ContextDock profile.' }
+          $installer = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer exited with code $($installer.ExitCode)." }
+          $appPath = Join-Path $installDir 'contextdock.exe'
+          $app = Start-Process -FilePath $appPath -WorkingDirectory $installDir -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw "ContextDock exited with code $($app.ExitCode)." }
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero -and (Test-Path $profileDb)) {
+                Write-Output 'ContextDock launched and initialized its Windows workspace.'
+                break
+              }
+              if ([DateTime]::UtcNow -ge $deadline) { throw 'ContextDock did not open its workspace window.' }
+              Start-Sleep -Milliseconds 500
+            } while ($true)
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
       - name: Verify release tag matches application version
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
@@ -47,32 +75,47 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 30
+  apple-silicon:
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/macos.yml
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
-    runs-on: windows-latest
+    needs: [build, apple-silicon]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
     steps:
-      - name: Download validated installer and publish release
+      - name: Publish the validated Windows and Apple Silicon installers
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
-        shell: pwsh
+        shell: bash
         run: |
-          gh run download $env:RUN_ID --name ContextDock-Windows-x64-setup --dir installer
-          if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
-          gh release view $env:RELEASE_TAG *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $env:RELEASE_TAG --verify-tag --title "ContextDock $env:RELEASE_TAG" --notes 'Windows per-user installer. Unsigned; Windows may show a SmartScreen prompt. No automatic updates.'
-            if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
-          }
-          $files = Get-ChildItem installer -Filter '*-setup.exe'
-          if ($files.Count -eq 0) { throw 'Installer is missing' }
-          foreach ($file in $files) {
-            gh release upload $env:RELEASE_TAG $file.FullName --clobber
-            if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
-          }
+          set -euo pipefail
+          version=${RELEASE_TAG#v}
+          gh run download "$RUN_ID" --name ContextDock-Windows-x64-setup --dir "$RUNNER_TEMP/installers"
+          gh run download "$RUN_ID" --name ContextDock-macOS-arm64-dmg --dir "$RUNNER_TEMP/installers"
+          windows="$RUNNER_TEMP/installers/ContextDock_${version}_x64-setup.exe"
+          macos="$RUNNER_TEMP/installers/ContextDock_${version}_aarch64.dmg"
+          test -s "$windows"
+          test -s "$macos"
+
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$draft" == true ]]; then
+              gh release upload "$RELEASE_TAG" "$windows" "$macos" --clobber
+              gh release edit "$RELEASE_TAG" --draft=false
+            fi
+          else
+            gh release create "$RELEASE_TAG" "$windows" "$macos" --verify-tag \
+              --title "ContextDock $RELEASE_TAG" --notes-file - <<'NOTES'
+          - **Windows x64** uses the per-user `.exe` setup. It is unsigned and Windows may show a SmartScreen prompt.
+          - **Apple Silicon macOS** uses the `.dmg`. The app is ad-hoc signed and is not notarized.
+          NOTES
+          fi
+
+          published_assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          grep -Fxq "${windows##*/}" <<< "$published_assets"
+          grep -Fxq "${macos##*/}" <<< "$published_assets"
