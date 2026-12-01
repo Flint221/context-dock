@@ -139,7 +139,11 @@ fn profile_schema(db: &Connection) -> Result<Vec<(String, String, String)>> {
         "SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name",
     ).map_err(error)?;
     let schema = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_map([], |row| {
+            // Bit-for-bit SQL differs when Windows checks out migrations with CRLF.
+            let sql: String = row.get(2)?;
+            Ok((row.get(0)?, row.get(1)?, sql.replace("\r\n", "\n")))
+        })
         .map_err(error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(error)?;

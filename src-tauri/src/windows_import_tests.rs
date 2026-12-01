@@ -93,6 +93,23 @@ fn import_keeps_history_paths_and_drive_ids_but_stops_publication() {
     let mut f = Fixture::new();
     let request = f.request();
     let backup_db = f.source.join("contextdock.db");
+    // Reproduce migrations compiled from a Windows CRLF checkout. Only the
+    // disposable fixture's stored DDL text is changed.
+    let fixture = Connection::open(&backup_db).unwrap();
+    fixture.execute_batch(
+        "PRAGMA writable_schema=ON;
+         UPDATE sqlite_schema SET sql=replace(sql,char(10),char(13)||char(10)) WHERE sql IS NOT NULL;
+         PRAGMA writable_schema=OFF;",
+    ).unwrap();
+    let windows_schema: String = fixture
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='ai_baselines'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(windows_schema.contains("\r\n"));
+    drop(fixture);
     let original = fs::read(&backup_db).unwrap();
     let before = prepare(&f.mac, &request).unwrap().review;
     assert_eq!(before.projects[0].unchanged, 1);
@@ -158,6 +175,19 @@ fn import_keeps_history_paths_and_drive_ids_but_stops_publication() {
         crate::drive_publish::configure(&f.mac.db, &f.project, "account-A", true, true).is_err()
     );
     assert!(prepare(&f.mac, &request).is_err());
+}
+
+#[test]
+fn import_rejects_schema_changes_at_the_same_registry_version() {
+    let f = Fixture::new();
+    let fixture = Connection::open(f.source.join("contextdock.db")).unwrap();
+    fixture
+        .execute("ALTER TABLE projects ADD COLUMN unexpected INTEGER", [])
+        .unwrap();
+    drop(fixture);
+    let result = open_source(&f.mac, f.source.to_str().unwrap());
+    assert!(matches!(result, Err(error) if error.contains("different registry layout")));
+    assert!(f.mac.snapshot().unwrap().projects.is_empty());
 }
 
 #[test]
