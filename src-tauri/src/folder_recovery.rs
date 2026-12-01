@@ -20,8 +20,14 @@ pub fn root_guard(path: &str) -> Result<(fs::File, String)> {
     }
     let guard = storage::directory_guard(root)?;
     fs::read_dir(root).map_err(|_| LOST.to_string())?;
-    let identity = storage::file_identity(&guard)?;
+    let identity = storage::folder_identity(&guard)?;
     Ok((guard, identity))
+}
+
+fn matches_identity(guard: &fs::File, current: &str, saved: &str) -> bool {
+    saved == current
+        || (cfg!(target_os = "macos")
+            && storage::file_identity(guard).is_ok_and(|legacy| legacy == saved))
 }
 
 pub fn mark_lost(db: &Connection, id: &str, reason: &str) -> Result<()> {
@@ -52,9 +58,17 @@ pub fn require_ready(db: &Connection, id: &str) -> Result<()> {
         return Err(LOST.into());
     }
     match root_guard(&path) {
-        Ok((_guard, identity)) if saved.as_ref().is_none_or(|s| *s == identity) => {
-            if saved.is_none() {
-                db.execute("UPDATE projects SET folder_identity=?2 WHERE id=?1 AND folder_identity IS NULL",params![id,identity]).map_err(error)?;
+        Ok((guard, identity))
+            if saved
+                .as_deref()
+                .is_none_or(|s| matches_identity(&guard, &identity, s)) =>
+        {
+            if saved.as_deref() != Some(&identity) {
+                db.execute(
+                    "UPDATE projects SET folder_identity=?2 WHERE id=?1 AND folder_identity IS ?3",
+                    params![id, identity, saved],
+                )
+                .map_err(error)?;
             }
             Ok(())
         }
@@ -94,13 +108,13 @@ impl Registry {
         let Some(saved) = saved else {
             return Ok(false);
         };
-        let Ok((_guard, identity)) = root_guard(&path) else {
+        let Ok((guard, identity)) = root_guard(&path) else {
             return Ok(false);
         };
-        if identity != saved {
+        if !matches_identity(&guard, &identity, &saved) {
             return Ok(false);
         }
-        let changed=self.db.execute("UPDATE projects SET folder_state='ready',folder_revision=folder_revision+1,status='available',scan_error=NULL,watch_status=CASE WHEN tracking_enabled=1 THEN 'starting' ELSE 'off' END WHERE id=?1 AND removed_at IS NULL AND folder_state!='ready' AND folder_identity=?2",params![id,saved]).map_err(error)?;
+        let changed=self.db.execute("UPDATE projects SET folder_state='ready',folder_identity=?3,folder_revision=folder_revision+1,status='available',scan_error=NULL,watch_status=CASE WHEN tracking_enabled=1 THEN 'starting' ELSE 'off' END WHERE id=?1 AND removed_at IS NULL AND folder_state!='ready' AND folder_identity=?2",params![id,saved,identity]).map_err(error)?;
         Ok(changed == 1)
     }
     pub fn refresh_folders(&mut self) -> Result<()> {

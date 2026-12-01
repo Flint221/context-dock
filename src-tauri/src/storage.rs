@@ -568,3 +568,52 @@ pub fn file_identity(file: &File) -> Result<String> {
     let m = file.metadata().map_err(io)?;
     Ok(format!("{}:{}", m.dev(), m.ino()))
 }
+
+pub fn folder_identity(file: &File) -> Result<String> {
+    #[cfg(target_os = "macos")]
+    if let Some(volume) = mac_volume_uuid(file) {
+        use std::os::unix::fs::MetadataExt;
+        let inode = file.metadata().map_err(io)?.ino();
+        return Ok(format!("volume:{volume}:{inode}"));
+    }
+    file_identity(file)
+}
+
+#[cfg(target_os = "macos")]
+fn mac_volume_uuid(file: &File) -> Option<uuid::Uuid> {
+    use std::os::fd::AsRawFd;
+
+    #[repr(C)]
+    struct VolumeAttributes {
+        length: u32,
+        uuid: [u8; 16],
+    }
+
+    let mut attributes = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut result = VolumeAttributes {
+        length: 0,
+        uuid: [0; 16],
+    };
+    let size = std::mem::size_of_val(&result);
+    // This attribute returns a 32-bit length followed by the 16 UUID bytes.
+    // The file descriptor remains open throughout the synchronous query.
+    let status = unsafe {
+        libc::fgetattrlist(
+            file.as_raw_fd(),
+            (&mut attributes as *mut libc::attrlist).cast(),
+            (&mut result as *mut VolumeAttributes).cast(),
+            size,
+            0,
+        )
+    };
+    (status == 0 && result.length as usize == size && result.uuid != [0; 16])
+        .then(|| uuid::Uuid::from_bytes(result.uuid))
+}

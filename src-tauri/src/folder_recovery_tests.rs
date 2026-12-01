@@ -58,6 +58,78 @@ impl Fixture {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_root_verifies_and_upgrades_a_saved_device_and_inode_identity() {
+    let f = Fixture::new(true);
+    let path = f.r.path(&f.id).unwrap();
+    let (handle, stable) = folder_recovery::root_guard(&path).unwrap();
+    assert!(stable.starts_with("volume:"));
+    let legacy = crate::storage::file_identity(&handle).unwrap();
+    f.r.db
+        .execute(
+            "UPDATE projects SET folder_identity=?2 WHERE id=?1",
+            rusqlite::params![f.id, legacy],
+        )
+        .unwrap();
+
+    folder_recovery::require_ready(&f.r.db, &f.id).unwrap();
+    let saved: String =
+        f.r.db
+            .query_row(
+                "SELECT folder_identity FROM projects WHERE id=?1",
+                [&f.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(saved, stable);
+}
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_latest_tracking_handles_numbered_saves_on_the_project_volume() {
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+
+    // Keep the registry on local storage when exercising a mounted test volume.
+    let app = tempfile::tempdir().unwrap();
+    let project_dir = match std::env::var_os("CONTEXTDOCK_TEST_PROJECT_VOLUME") {
+        Some(volume) => tempfile::tempdir_in(volume).unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
+    let root = project_dir.path();
+    fs::write(root.join("ContextDock_Notes_v1.md"), "original").unwrap();
+    let mut registry = Registry::open(&app.path().join("registry.db")).unwrap();
+    let id = registry.add("Project", root.to_str().unwrap()).unwrap();
+    registry
+        .configure_tracking(&id, true, false, vec![])
+        .unwrap();
+    let registry = Arc::new(Mutex::new(registry));
+    let monitor = crate::monitor::Monitor::start(registry.clone(), |_| {}).unwrap();
+    let wait_for = |condition: &str, check: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !check() {
+            assert!(Instant::now() < deadline, "{condition}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let tracking = || registry.lock().unwrap().tracking_view(&id).unwrap();
+    wait_for("Watcher did not start", &|| {
+        tracking().watch_status == "watching"
+    });
+    fs::write(root.join("ContextDock_Notes_v2.md"), "new version").unwrap();
+    wait_for(
+        "The monitored project did not pick up the newer version",
+        &|| {
+            tracking()
+                .families
+                .iter()
+                .any(|family| family.active_filename.as_deref() == Some("ContextDock_Notes_v2.md"))
+        },
+    );
+    monitor.shutdown();
+}
 #[test]
 fn loss_persists_across_restart_but_the_original_returning_root_reconnects() {
     let mut f = Fixture::new(false);

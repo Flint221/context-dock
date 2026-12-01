@@ -19,6 +19,10 @@ fn mac_paths_keep_literal_names_and_pending_selection_across_case_renames() {
     fs::create_dir(t.path().join("app")).unwrap();
     let mut r = Registry::open(&t.path().join("app/registry.db")).unwrap();
     let id = r.add("Project", root.to_str().unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(r.snapshot().unwrap()).unwrap()["localOnly"],
+        true
+    );
     r.configure_tracking(&id, true, false, vec![]).unwrap();
 
     let literal = r"Drafts\Café?.md";
@@ -57,12 +61,31 @@ fn mac_paths_keep_literal_names_and_pending_selection_across_case_renames() {
     // The default Mac APFS volume resolves the previous case to the renamed entry.
     fs::rename(root.join("Drafts"), root.join("Temporary")).unwrap();
     fs::rename(root.join("Temporary"), root.join("drafts")).unwrap();
+    let renamed = "drafts/Café?.md";
     if root.join(nested).exists() {
         r.refresh(&id).unwrap();
-        let renamed = "drafts/Café?.md";
         assert_eq!(r.source(&source.id).unwrap().relative, renamed);
         assert!(!path_selection::allowed(&r.db, &id, renamed).unwrap());
         assert_eq!(crate::review::pending(&r.db).unwrap()[0].path, renamed);
+    } else {
+        // A case-sensitive volume can contain both spellings at once.
+        fs::create_dir(root.join("Drafts")).unwrap();
+        fs::write(root.join(nested), "distinct document").unwrap();
+        r.refresh(&id).unwrap();
+        let view = r.path_selection(&id).unwrap();
+        assert!([nested, renamed].iter().all(|path| view
+            .entries
+            .iter()
+            .any(|entry| entry.path == *path && entry.status == "available")));
+        let request = crate::review::ReviewRequest {
+            project: id.clone(),
+            paths: vec![renamed.into()],
+            action: "approve".into(),
+        };
+        let plan = crate::review::preview(&r, &request).unwrap();
+        crate::review::apply(&mut r, &request, plan["token"].as_str().unwrap()).unwrap();
+        assert!(path_selection::allowed(&r.db, &id, renamed).unwrap());
+        assert!(!path_selection::allowed(&r.db, &id, nested).unwrap());
     }
 }
 #[test]

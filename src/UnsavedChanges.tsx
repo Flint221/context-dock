@@ -119,11 +119,8 @@ export function UnsavedChanges({ children }: { children: ReactNode }) {
             leaving?
           </p>
           <p>
-            Saving stops future tracking for excluded paths and removes their
-            versions from this project's cloud index. Existing local files and
-            history stay safe. Remote removal may need time or a retry. If you
-            exit immediately after saving, unfinished index removals resume when
-            ContextDock opens again.
+            Saving applies these choices to future monitoring. Existing local
+            files and saved history stay in place.
           </p>
           {error && <p role="alert">{error}</p>}
           <div className="actions">
