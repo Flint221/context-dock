@@ -1,15 +1,27 @@
 //! Recycling is an explicit Shell transfer, never DeleteFile/RemoveItem.
 use std::path::Path;
 
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
+pub const NAME: &str = if cfg!(target_os = "macos") {
+    "macOS Trash"
+} else {
+    "Windows Recycle Bin"
+};
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum Volume {
     Ntfs,
     Exfat,
+    #[cfg(target_os = "macos")]
+    Apfs,
 }
 
 pub trait Bin {
     fn volume(&self, path: &Path) -> Result<Volume, String>;
-    fn recycle(&self, path: &Path, hash: &str) -> Result<String, String>;
+    fn planned_receipt(&self, _path: &Path) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn recycle(&self, path: &Path, hash: &str, identity: &str) -> Result<String, String>;
 }
 pub struct NativeBin;
 impl Bin for NativeBin {
@@ -57,16 +69,26 @@ impl Bin for NativeBin {
                 _ => Err("Automatic recycling supports NTFS and exFAT. Older files stay in place on this drive.".into()),
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            macos::check_volume(&crate::storage::locked_read(path, false)?)?;
+            Ok(Volume::Apfs)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = path;
-            Err("Automatic recycling currently requires Windows.".into())
+            Err("Automatic recycling is unavailable on this platform.".into())
         }
     }
-    fn recycle(&self, path: &Path, hash: &str) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    fn planned_receipt(&self, path: &Path) -> Result<Option<String>, String> {
+        macos::planned_receipt(path).map(Some)
+    }
+    fn recycle(&self, path: &Path, hash: &str, identity: &str) -> Result<String, String> {
         self.volume(path)?;
         #[cfg(windows)]
         {
+            let _ = identity;
             let path = path.to_path_buf();
             let hash = hash.to_owned();
             std::thread::spawn(move || shell_recycle(&path, &hash))
@@ -76,11 +98,140 @@ impl Bin for NativeBin {
                         .to_string()
                 })?
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            let _ = hash;
-            Err("Automatic recycling currently requires Windows.".into())
+            macos::trash(path, hash, identity)
         }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let _ = (hash, identity);
+            Err("Automatic recycling is unavailable on this platform.".into())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos {
+    use crate::storage;
+    use objc2::{rc::autoreleasepool, rc::Retained};
+    use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask, NSURL};
+    use std::{
+        ffi::{CStr, CString, OsStr},
+        fs::{self, File},
+        io,
+        mem::MaybeUninit,
+        os::{
+            fd::AsRawFd,
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        },
+        path::{Path, PathBuf},
+        ptr::NonNull,
+    };
+
+    pub fn check_volume(file: &File) -> Result<(), String> {
+        let mut stats = MaybeUninit::<libc::statfs>::uninit();
+        // fstatfs fills the structure for this open file on success.
+        if unsafe { libc::fstatfs(file.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
+            return Err(format!(
+                "Could not verify the Trash volume: {}",
+                io::Error::last_os_error()
+            ));
+        }
+        let stats = unsafe { stats.assume_init() };
+        let filesystem = unsafe { CStr::from_ptr(stats.f_fstypename.as_ptr()) };
+        if filesystem.to_bytes() != b"apfs"
+            || (stats.f_flags as i32 & (libc::MNT_LOCAL | libc::MNT_RDONLY)) != libc::MNT_LOCAL
+        {
+            return Err("Automatic Trash cleanup requires a writable local APFS volume. Older files stay in place on this volume.".into());
+        }
+        Ok(())
+    }
+
+    fn url(path: &Path, directory: bool) -> Result<Retained<NSURL>, String> {
+        let name = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+        // Foundation copies the NUL-terminated filesystem path into the URL.
+        Ok(unsafe {
+            NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
+                NonNull::new(name.as_ptr().cast_mut()).expect("CString has a non-null pointer"),
+                directory,
+                None,
+            )
+        })
+    }
+
+    fn url_path(url: &NSURL) -> PathBuf {
+        // The filesystem representation remains valid while the URL is alive.
+        let name = unsafe { CStr::from_ptr(url.fileSystemRepresentation().as_ptr()) };
+        Path::new(OsStr::from_bytes(name.to_bytes())).to_path_buf()
+    }
+
+    pub fn trash_directory(directory: &Path, create: bool) -> Result<PathBuf, String> {
+        let source = storage::directory_guard(directory)?;
+        check_volume(&source)?;
+        let trash = autoreleasepool(|_| {
+            let url = url(directory, true)?;
+            NSFileManager::defaultManager()
+                .URLForDirectory_inDomain_appropriateForURL_create_error(
+                    NSSearchPathDirectory::TrashDirectory,
+                    NSSearchPathDomainMask::UserDomainMask,
+                    Some(&url),
+                    create,
+                )
+                .map(|result| url_path(&result))
+                .map_err(|e| format!("macOS Trash is unavailable ({e})."))
+        })?;
+        let target = storage::directory_guard(&trash)?;
+        if source.metadata().map_err(|e| e.to_string())?.dev()
+            != target.metadata().map_err(|e| e.to_string())?.dev()
+        {
+            return Err("macOS Trash is on a different volume. The file was retained.".into());
+        }
+        fs::canonicalize(trash).map_err(|e| e.to_string())
+    }
+
+    pub fn planned_receipt(path: &Path) -> Result<String, String> {
+        let parent = path.parent().ok_or("The safety file has no folder.")?;
+        let name = path.file_name().ok_or("The safety file has no filename.")?;
+        let expected = trash_directory(parent, true)?.join(name);
+        match fs::symlink_metadata(&expected) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => expected
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "The macOS Trash path is not valid UTF-8.".into()),
+            Err(e) => Err(format!(
+                "Cannot check the planned macOS Trash location: {e}"
+            )),
+            Ok(_) => Err(
+                "The planned macOS Trash location is already occupied. The file was retained."
+                    .into(),
+            ),
+        }
+    }
+
+    pub fn trash(path: &Path, hash: &str, identity: &str) -> Result<String, String> {
+        let mut source = storage::locked_read(path, false)?;
+        if storage::file_identity(&source)? != identity || storage::hash(&mut source)? != hash {
+            return Err("The safety file changed before moving to Trash. It was retained.".into());
+        }
+        let receipt = autoreleasepool(|_| {
+            let url = url(path, false)?;
+            let mut result = None;
+            NSFileManager::defaultManager()
+                .trashItemAtURL_resultingItemURL_error(&url, Some(&mut result))
+                .map_err(|e| format!("macOS could not move the file to Trash ({e})."))?;
+            result
+                .as_deref()
+                .map(url_path)
+                .ok_or_else(|| "macOS returned no Trash location.".to_string())
+        })?;
+        let mut trashed = storage::locked_read(&receipt, false)?;
+        if storage::file_identity(&trashed)? != identity || storage::hash(&mut trashed)? != hash {
+            return Err("The macOS Trash receipt did not match the safety file. Inspect Trash before further cleanup.".into());
+        }
+        receipt
+            .into_os_string()
+            .into_string()
+            .map_err(|_| "The macOS Trash path is not valid UTF-8.".into())
     }
 }
 #[cfg(windows)]
@@ -179,7 +330,7 @@ fn windows_recycles_one_disposable_file_without_permanent_delete_fallback() {
     let hash =
         crate::storage::hash(&mut crate::storage::locked_read(&path, false).unwrap()).unwrap();
     NativeBin.volume(&path).unwrap();
-    let receipt = NativeBin.recycle(&path, &hash).unwrap();
+    let receipt = NativeBin.recycle(&path, &hash, "").unwrap();
     assert!(!path.exists());
     assert!(!receipt.is_empty());
     println!("Disposable file reached the Windows Recycle Bin with matching content.");

@@ -537,6 +537,8 @@ dependencies = [
  "chrono",
  "libc",
  "notify",
+ "objc2",
+ "objc2-foundation",
  "quick-xml",
  "regex",
  "reqwest",

@@ -135,7 +135,7 @@ impl Registry {
         let store = std::fs::canonicalize(path.parent().unwrap_or(Path::new(".")))
             .map_err(|e| format!("Application storage cannot be resolved: {e}"))?;
         let registry = Self { db, store };
-        if cfg!(any(windows, test)) {
+        if crate::recycle_bin::SUPPORTED || cfg!(test) {
             crate::drive_recycle::recover(&registry)?;
         }
         let _ = registry.purge_forgotten_snapshots();

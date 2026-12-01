@@ -56,7 +56,7 @@ impl crate::recycle_bin::Bin for FakeBin {
         }
         crate::recycle_bin::NativeBin.volume(path)
     }
-    fn recycle(&self, path: &Path, hash: &str) -> Result<String, String> {
+    fn recycle(&self, path: &Path, hash: &str, _identity: &str) -> Result<String, String> {
         self.calls.set(self.calls.get() + 1);
         if let Some(before) = self.before.borrow_mut().take() {
             before();
@@ -104,8 +104,8 @@ fn cleanup(f: &Fixture, bin: &dyn crate::recycle_bin::Bin) -> Result<usize, Stri
 }
 #[test]
 #[cfg_attr(
-    not(windows),
-    ignore = "Requires Windows Recycle Bin and guarded rename"
+    not(any(windows, target_os = "macos")),
+    ignore = "Requires a platform with guarded recycling moves"
 )]
 fn drive_recycling_is_opt_in_and_keeps_the_newest_local_file() {
     let f = Fixture::new(&[
@@ -198,8 +198,8 @@ fn drive_recycling_requires_a_fresh_matching_cloud_readback() {
 }
 #[test]
 #[cfg_attr(
-    not(windows),
-    ignore = "Requires Windows Recycle Bin and guarded rename"
+    not(any(windows, target_os = "macos")),
+    ignore = "Requires a platform with guarded recycling moves"
 )]
 fn drive_recycling_keeps_changed_older_files_and_unsupported_volumes() {
     let f = Fixture::new(&[
@@ -223,8 +223,8 @@ fn drive_recycling_keeps_changed_older_files_and_unsupported_volumes() {
 }
 #[test]
 #[cfg_attr(
-    not(windows),
-    ignore = "Requires Windows Recycle Bin and guarded rename"
+    not(any(windows, target_os = "macos")),
+    ignore = "Requires a platform with guarded recycling moves"
 )]
 fn drive_recycling_failed_bin_transfer_restores_the_original_without_overwrite() {
     let f = Fixture::new(&[
@@ -252,8 +252,8 @@ fn drive_recycling_failed_bin_transfer_restores_the_original_without_overwrite()
 }
 #[test]
 #[cfg_attr(
-    not(windows),
-    ignore = "Requires Windows Recycle Bin and guarded rename"
+    not(any(windows, target_os = "macos")),
+    ignore = "Requires a platform with guarded recycling moves"
 )]
 fn drive_recycling_restart_restores_a_journaled_safety_file() {
     let mut f = Fixture::new(&[
@@ -291,8 +291,8 @@ fn drive_recycling_restart_restores_a_journaled_safety_file() {
 }
 #[test]
 #[cfg_attr(
-    not(windows),
-    ignore = "Requires Windows Recycle Bin and guarded rename"
+    not(any(windows, target_os = "macos")),
+    ignore = "Requires a platform with guarded recycling moves"
 )]
 fn drive_recycling_recovery_retains_safety_bytes_when_original_path_is_reoccupied() {
     let f = Fixture::new(&[
@@ -339,8 +339,8 @@ fn drive_recycling_recovery_retains_safety_bytes_when_original_path_is_reoccupie
 }
 #[test]
 #[cfg_attr(
-    not(windows),
-    ignore = "Requires Windows Recycle Bin and guarded rename"
+    not(any(windows, target_os = "macos")),
+    ignore = "Requires a platform with guarded recycling moves"
 )]
 fn drive_recycling_opt_out_after_quarantine_restores_file_before_bin_transfer() {
     let f = Fixture::new(&[
@@ -418,6 +418,148 @@ fn drive_recycling_native_bin_keeps_latest_and_records_verified_recycle_receipt(
     assert_eq!(state, "recycled");
     assert!(!receipt.is_empty());
     assert_eq!(f.saved().state, "synced");
+}
+
+#[cfg(target_os = "macos")]
+struct NativeTrashProbe {
+    receipt: RefCell<Option<PathBuf>>,
+    crash_after_move: bool,
+}
+
+#[cfg(target_os = "macos")]
+const TRASH_MARKER: &[u8] = b"Disposable ContextDock native Trash test fixture";
+
+#[cfg(target_os = "macos")]
+impl crate::recycle_bin::Bin for NativeTrashProbe {
+    fn volume(&self, path: &Path) -> Result<crate::recycle_bin::Volume, String> {
+        crate::recycle_bin::NativeBin.volume(path)
+    }
+
+    fn planned_receipt(&self, path: &Path) -> Result<Option<String>, String> {
+        let planned = crate::recycle_bin::NativeBin.planned_receipt(path)?;
+        self.receipt.replace(planned.as_ref().map(PathBuf::from));
+        Ok(planned)
+    }
+
+    fn recycle(&self, path: &Path, hash: &str, identity: &str) -> Result<String, String> {
+        let actual = crate::recycle_bin::NativeBin.recycle(path, hash, identity)?;
+        assert_eq!(self.receipt.borrow().as_deref(), Some(Path::new(&actual)));
+        assert!(
+            !self.crash_after_move,
+            "simulated stop after native Trash move"
+        );
+        Ok(actual)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for NativeTrashProbe {
+    fn drop(&mut self) {
+        if let Some(path) = self.receipt.get_mut() {
+            if fs::read(&*path).as_deref().ok() == Some(TRASH_MARKER) {
+                fs::remove_file(path).expect("remove this test's unique macOS Trash fixture");
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "Explicit native macOS Trash acceptance with automatically removed disposable files"]
+fn drive_recycling_macos_trash_verifies_receipt_and_recovers_after_native_move() {
+    for crash in [false, true] {
+        let older = "ContextDock_Trash_Pilot_v1.md";
+        let latest = "ContextDock_Trash_Pilot_v2.md";
+        let mut f = Fixture::new(&[(older, TRASH_MARKER), (latest, b"disposable newest")]);
+        let original = f.root.join(older);
+        let bin = NativeTrashProbe {
+            receipt: RefCell::new(None),
+            crash_after_move: crash,
+        };
+        let original_id =
+            crate::storage::file_identity(&fs::File::open(&original).unwrap()).unwrap();
+        f.run().unwrap();
+        enable_recycling(&f);
+        if crash {
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cleanup(&f, &bin)))
+                    .is_err()
+            );
+        } else {
+            assert_eq!(cleanup(&f, &bin).unwrap(), 1);
+        }
+        assert!(!original.exists());
+        assert_eq!(fs::read(f.root.join(latest)).unwrap(), b"disposable newest");
+        let (state, receipt): (String, String) = f
+            .registry
+            .db
+            .query_row("SELECT state,bin_receipt FROM drive_recycle", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(state, if crash { "bin_pending" } else { "recycled" });
+        let trashed = Path::new(&receipt);
+        assert_eq!(fs::read(trashed).unwrap(), TRASH_MARKER);
+        assert_eq!(
+            crate::storage::file_identity(&fs::File::open(trashed).unwrap()).unwrap(),
+            original_id
+        );
+        if crash {
+            fs::write(&original, b"replacement").unwrap();
+            f.registry = Registry::open(&f.db).unwrap();
+            assert_eq!(fs::read(&original).unwrap(), b"replacement");
+            assert_eq!(fs::read(trashed).unwrap(), TRASH_MARKER);
+            assert!(crate::drive_recycle::recover_project(&f.registry, &f.project).is_err());
+            let replacement = f.root.join("ContextDock_Replacement_v1.md");
+            fs::rename(&original, &replacement).unwrap();
+            crate::drive_recycle::recover_project(&f.registry, &f.project).unwrap();
+            assert_eq!(fs::read(replacement).unwrap(), b"replacement");
+        } else {
+            f.registry = Registry::open(&f.db).unwrap();
+            assert!(!original.exists());
+            let from = crate::storage::checked(
+                trashed.parent().unwrap(),
+                trashed.file_name().unwrap().to_str().unwrap(),
+                false,
+            )
+            .unwrap();
+            let to =
+                crate::storage::checked(&fs::canonicalize(&f.root).unwrap(), older, false).unwrap();
+            crate::storage::rename_recycle(&fs::File::open(trashed).unwrap(), &from, &to).unwrap();
+        }
+        assert!(!trashed.exists());
+        assert_eq!(fs::read(&original).unwrap(), TRASH_MARKER);
+        assert_eq!(
+            crate::storage::file_identity(&fs::File::open(&original).unwrap()).unwrap(),
+            original_id
+        );
+        assert_eq!(f.saved().state, "synced");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn drive_recycling_macos_rechecks_newest_after_staging() {
+    let older = "ContextDock_Context_v1.md";
+    let latest = "ContextDock_Context_v2.md";
+    let f = Fixture::new(&[(older, b"one"), (latest, b"two")]);
+    enable_recycling(&f);
+    let bin = FakeBin::new(&f);
+    let latest_path = f.root.join(latest);
+    let mut checks = 0;
+    *f.api.checkpoint.borrow_mut() = Some(Box::new(move || {
+        checks += 1;
+        if checks == 4 {
+            fs::write(&latest_path, b"newest edit").unwrap();
+        }
+        Ok(())
+    }));
+    assert!(cleanup(&f, &bin)
+        .unwrap_err()
+        .contains("newest local file changed"));
+    assert_eq!(bin.calls.get(), 0);
+    assert_eq!(fs::read(f.root.join(older)).unwrap(), b"one");
+    assert_eq!(fs::read(f.root.join(latest)).unwrap(), b"newest edit");
 }
 
 #[test]

@@ -79,7 +79,7 @@ pub fn after_publication(
     parent: &str,
     api: &dyn DriveApi,
 ) -> bool {
-    if !cfg!(windows) {
+    if !crate::recycle_bin::SUPPORTED {
         return true;
     }
     let result = run(r, p, a, doc, parent, api, &crate::recycle_bin::NativeBin);
@@ -111,6 +111,12 @@ pub(crate) fn run(
 ) -> Result<usize> {
     if !opted_in(&r.db, p)? {
         return Ok(0);
+    }
+    #[cfg(target_os = "macos")]
+    if needs_recovery(&r.db, p)? {
+        return Err(
+            "Finish the interrupted Trash recovery before moving other older files.".into(),
+        );
     }
     let c = publication::current(&r.db, p, doc).map_err(|e| e.message)?;
     let Some(latest_order) = crate::matching::version_order(&c.name) else {
@@ -157,7 +163,8 @@ pub(crate) fn run(
     publication::verify_for_cleanup(r, p, a, &c, parent, api).map_err(|e| e.message)?;
     check(r, p, a, &c, api)?;
     let latest_path = storage::checked(Path::new(&c.root), &c.relative, false)?;
-    // Pin the newest file without write/delete sharing throughout cleanup.
+    // Windows denies writes through sharing flags. On macOS, recheck the
+    // newest pathname, identity and bytes immediately before moving a file.
     let mut latest = storage::locked_read(&latest_path.path, false)?;
     if storage::hash(&mut latest)? != c.hash {
         return Err("The newest local file changed. Older files stay in place.".into());
@@ -179,7 +186,8 @@ pub(crate) fn run(
         }
         let recovery_identity = storage::recycle_identity(&file, exfat)?;
         let id = uuid::Uuid::new_v4().to_string();
-        let safety_relative = format!(".contextdock/recycle/{id}/{}", old.name);
+        let name = safety_name(&id, &old.name);
+        let safety_relative = format!(".contextdock/recycle/{id}/{name}");
         let safety = storage::checked(Path::new(&c.root), &safety_relative, true)?;
         #[cfg(windows)]
         // The checked path pins the staging directory while its attributes
@@ -198,7 +206,7 @@ pub(crate) fn run(
             )
             .map_err(error)?;
             check(r, p, a, &c, api)?;
-            storage::rename_verified(&file, &safety.path)?;
+            storage::rename_recycle(&file, &original, &safety)?;
             let identity = storage::file_identity(&file)?;
             tx.execute(
                 "UPDATE drive_recycle SET state='quarantined' WHERE id=?1",
@@ -211,6 +219,15 @@ pub(crate) fn run(
         drop(file);
         let operation = (|| {
             check(r, p, a, &c, api)?;
+            #[cfg(target_os = "macos")]
+            {
+                let mut current = storage::locked_read(&latest_path.path, false)?;
+                if storage::file_identity(&current)? != storage::file_identity(&latest)?
+                    || storage::hash(&mut current)? != c.hash
+                {
+                    return Err("The newest local file changed. Older files stay in place.".into());
+                }
+            }
             let mut pinned = storage::locked_read(&safety.path, false)?;
             if storage::file_identity(&pinned)? != moved_identity
                 || storage::hash(&mut pinned)? != hash
@@ -218,12 +235,13 @@ pub(crate) fn run(
                 return Err("The safety copy changed. It was retained for review.".into());
             }
             drop(pinned);
+            let planned = bin.planned_receipt(&safety.path)?;
             r.db.execute(
-                "UPDATE drive_recycle SET state='bin_pending' WHERE id=?1",
-                [&id],
+                "UPDATE drive_recycle SET state='bin_pending',bin_receipt=?2 WHERE id=?1",
+                params![id, planned],
             )
             .map_err(error)?;
-            let receipt = bin.recycle(&safety.path, hash)?;
+            let receipt = bin.recycle(&safety.path, hash, &moved_identity)?;
             let tx = r.db.unchecked_transaction().map_err(error)?;
             tx.execute(
                 "UPDATE drive_recycle SET state='recycled',bin_receipt=?2,error=NULL WHERE id=?1",
@@ -249,9 +267,38 @@ pub(crate) fn run(
             return Err(message);
         }
         count += 1;
-        r.activity(p,"recycled",&format!("{}: unchanged older version verified and sent to the Windows Recycle Bin. Newest local file kept.",old.name))?;
+        r.activity(
+            p,
+            "recycled",
+            &format!(
+                "{}: unchanged older version verified and sent to {}. Newest local file kept.",
+                old.name,
+                crate::recycle_bin::NAME
+            ),
+        )?;
     }
     Ok(count)
+}
+
+fn safety_name(id: &str, name: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        // A unique basename makes the intended Trash location recoverable
+        // even if the app stops before Foundation returns a receipt.
+        let path = Path::new(name);
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+        let end = stem.floor_char_boundary(160);
+        let extension = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        format!("{} - ContextDock {id}.{extension}", &stem[..end])
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = id;
+        name.to_owned()
+    }
 }
 
 #[cfg(windows)]
@@ -283,13 +330,40 @@ fn restore(r: &Registry, id: &str) -> Result<()> {
             "The project root changed. The safety file is retained at the previous root.".into(),
         );
     }
+    #[cfg(target_os = "macos")]
+    {
+        let recorded: Option<String> =
+            r.db.query_row(
+                "SELECT folder_identity FROM projects WHERE id=?1",
+                [project],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        let (_guard, present) = crate::folder_recovery::root_guard(root)?;
+        if recorded.as_deref() != Some(present.as_str()) {
+            return Err("The registered folder is on a different volume or has been replaced. Recovery retained the safety file.".into());
+        }
+    }
     let original = storage::checked(Path::new(root), cloud::s(&row, "relative"), false)?;
     let safety = storage::checked(Path::new(root), cloud::s(&row, "safety_relative"), false)?;
     let identity = cloud::s(&row, "file_identity");
     let exfat = identity.starts_with("exfat:");
     let hash = cloud::s(&row, "sha256");
-    if safety.path.exists() {
-        let mut file = storage::locked_read(&safety.path, true)?;
+    #[cfg(target_os = "macos")]
+    let from_trash = if !safety.path.exists()
+        && matches!(cloud::s(&row, "state"), "bin_pending" | "attention")
+    {
+        trash_recovery(&original.path, &safety.path, cloud::s(&row, "bin_receipt"))?
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let from_trash: Option<storage::CheckedPath> = None;
+    if let Some(saved) = from_trash
+        .as_ref()
+        .or_else(|| safety.path.exists().then_some(&safety))
+    {
+        let mut file = storage::locked_read(&saved.path, true)?;
         if storage::recycle_identity(&file, exfat)? != identity || storage::hash(&mut file)? != hash
         {
             return Err("The safety file no longer matches. It was not moved or deleted.".into());
@@ -297,9 +371,14 @@ fn restore(r: &Registry, id: &str) -> Result<()> {
         if original.path.exists() {
             return Err("The original path is occupied. The safety file was retained without overwriting it.".into());
         }
-        storage::rename_verified(&file, &original.path)?;
+        storage::rename_recycle(&file, saved, &original)?;
     } else {
-        let mut file=storage::locked_read(&original.path,false).map_err(|_|"The operation's final location is uncertain. Inspect the Windows Recycle Bin; no deletion was retried.".to_string())?;
+        let mut file = storage::locked_read(&original.path, false).map_err(|_| {
+            format!(
+                "The operation's final location is uncertain. Inspect {}; no deletion was retried.",
+                crate::recycle_bin::NAME
+            )
+        })?;
         if storage::recycle_identity(&file, exfat)? != identity || storage::hash(&mut file)? != hash
         {
             return Err(
@@ -309,18 +388,48 @@ fn restore(r: &Registry, id: &str) -> Result<()> {
     }
     let tx = r.db.unchecked_transaction().map_err(error)?;
     tx.execute(
-        "UPDATE drive_recycle SET state='restored',error=NULL WHERE id=?1",
+        "UPDATE drive_recycle SET state='restored',bin_receipt=NULL,error=NULL WHERE id=?1",
         [id],
     )
     .map_err(error)?;
     tx.execute("UPDATE source_files SET status='available',disposition='superseded' WHERE id=?1 AND document_id=?2",params![cloud::s(&row,"source_id"),cloud::s(&row,"document_id")]).map_err(error)?;
     tx.commit().map_err(error)
 }
+
+#[cfg(target_os = "macos")]
+fn trash_recovery(
+    original: &Path,
+    safety: &Path,
+    receipt: &str,
+) -> Result<Option<storage::CheckedPath>> {
+    if receipt.is_empty() || original.exists() && !Path::new(receipt).exists() {
+        return Ok(None);
+    }
+    let name = safety
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("The safety file has no valid name.")?;
+    let parent = original
+        .parent()
+        .ok_or("The original file has no folder.")?;
+    let trash = crate::recycle_bin::macos::trash_directory(parent, false)?;
+    if !Path::new(receipt).is_absolute() || trash.join(name) != Path::new(receipt) {
+        return Err(
+            "The saved receipt no longer points to the expected macOS Trash location.".into(),
+        );
+    }
+    let path = storage::checked(&trash, name, false)?;
+    Ok(path.path.exists().then_some(path))
+}
+
+fn needs_recovery(db: &Connection, project: &str) -> Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM drive_recycle WHERE project_id=?1 AND (NOT ?2 OR file_identity LIKE 'macos:%') AND state IN ('prepared','quarantined','bin_pending','attention'))",params![project,crate::MAC],|r|r.get(0)).map_err(error)
+}
 pub fn recover(r: &Registry) -> Result<()> {
     recover_selected(r, None, false)
 }
 fn recover_selected(r: &Registry, project: Option<&str>, attention: bool) -> Result<()> {
-    for row in cloud::rows(&r.db,"SELECT id,project_id FROM drive_recycle WHERE (?1 IS NULL OR project_id=?1) AND (state IN ('prepared','quarantined','bin_pending') OR (?2 AND state='attention'))",&[&project,&attention])? {
+    for row in cloud::rows(&r.db,"SELECT id,project_id FROM drive_recycle WHERE (?1 IS NULL OR project_id=?1) AND (state IN ('prepared','quarantined','bin_pending') OR (?2 AND state='attention')) AND (NOT ?3 OR file_identity LIKE 'macos:%')",&[&project,&attention,&crate::MAC])? {
         let id=cloud::s(&row,"id");
         if let Err(message)=restore(r,id) {
             r.db.execute("UPDATE drive_recycle SET state='attention',error=?2 WHERE id=?1",params![id,message]).map_err(error)?;
@@ -332,8 +441,7 @@ fn recover_selected(r: &Registry, project: Option<&str>, attention: bool) -> Res
 pub fn recover_project(r: &Registry, project: &str) -> Result<()> {
     r.path(project)?;
     recover_selected(r, Some(project), true)?;
-    let pending:bool=r.db.query_row("SELECT EXISTS(SELECT 1 FROM drive_recycle WHERE project_id=?1 AND state IN ('prepared','quarantined','bin_pending','attention'))",[project],|r|r.get(0)).map_err(error)?;
-    if pending {
+    if needs_recovery(&r.db, project)? {
         return Err("Some older-file recovery still needs attention. Available safety files were kept; occupied original paths were not overwritten.".into());
     }
     r.db.execute("INSERT INTO drive_cleanup(project_id,error) VALUES(?1,NULL) ON CONFLICT(project_id) DO UPDATE SET error=NULL",[project]).map_err(error)?;

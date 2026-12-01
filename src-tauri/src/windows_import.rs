@@ -549,6 +549,7 @@ fn remap(db: &Connection, review: &Review, mappings: BTreeMap<String, Spellings>
         UPDATE cloud_projects SET enabled=0,paused=1,sync_requested=0,reconcile_requested=0;
         DELETE FROM desktop_notices;
         DELETE FROM drive_schedule;
+        DELETE FROM drive_cleanup;
         UPDATE drive_accounts SET create_root=0;
         UPDATE drive_folder_choices SET may_create=0;
         UPDATE drive_projects SET enabled=0,automatic=0,recycle=0,requested=0,attempts=0,next_at=0,error=NULL;

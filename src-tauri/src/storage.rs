@@ -438,6 +438,80 @@ pub fn rename_verified(file: &File, destination: &Path) -> Result<()> {
 pub fn rename_verified(_file: &File, _destination: &Path) -> Result<()> {
     Err("Source archival moves currently require Windows handle-based rename. Source was left intact.".into())
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn rename_recycle(file: &File, _source: &CheckedPath, destination: &CheckedPath) -> Result<()> {
+    rename_verified(file, &destination.path)
+}
+
+#[cfg(target_os = "macos")]
+pub fn rename_recycle(file: &File, source: &CheckedPath, destination: &CheckedPath) -> Result<()> {
+    use std::{
+        ffi::{CStr, CString},
+        mem::MaybeUninit,
+        os::{
+            fd::{AsRawFd, RawFd},
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        },
+    };
+
+    fn entry(path: &CheckedPath) -> Result<(RawFd, CString)> {
+        let parent = path
+            ._directories
+            .last()
+            .ok_or("Missing guarded parent directory.")?;
+        let name = path.path.file_name().ok_or("Missing filename.")?;
+        Ok((
+            parent.as_raw_fd(),
+            CString::new(name.as_bytes()).map_err(|e| e.to_string())?,
+        ))
+    }
+
+    fn identity(dir: RawFd, name: &CStr) -> Result<(u64, u64)> {
+        let mut stat = MaybeUninit::<libc::stat>::uninit();
+        // The name is a single path component and symlinks are not followed.
+        if unsafe {
+            libc::fstatat(
+                dir,
+                name.as_ptr(),
+                stat.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } != 0
+        {
+            return Err(io(std::io::Error::last_os_error()));
+        }
+        let stat = unsafe { stat.assume_init() };
+        Ok((stat.st_dev as u64, stat.st_ino))
+    }
+
+    fn rename(from: RawFd, name: &CStr, to: RawFd, target: &CStr) -> Result<()> {
+        // Both directories stay open. RENAME_EXCL fails if the destination exists.
+        if unsafe {
+            libc::renameatx_np(from, name.as_ptr(), to, target.as_ptr(), libc::RENAME_EXCL)
+        } != 0
+        {
+            return Err(io(std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+
+    let (from, name) = entry(source)?;
+    let (to, target) = entry(destination)?;
+    let meta = file.metadata().map_err(io)?;
+    let expected = (meta.dev(), meta.ino());
+    if identity(from, &name)? != expected {
+        return Err("The source path changed before the guarded move. It was retained.".into());
+    }
+    rename(from, &name, to, &target)?;
+    if identity(to, &target)? != expected {
+        // A pathname can be replaced between the check and rename on macOS.
+        // Leave both locations untouched for recovery when identity is uncertain.
+        return Err("The moved file did not match the guarded file. Check the original path and safety folder.".into());
+    }
+    Ok(())
+}
+
 pub fn archive_copy(
     snapshot: &Path,
     root: &Path,
@@ -559,7 +633,17 @@ pub fn recycle_identity(file: &File, exfat: bool) -> Result<String> {
     }
     #[cfg(not(windows))]
     let _ = exfat;
-    file_identity(file)
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let volume = mac_volume_uuid(file).ok_or("The Trash volume identity is unavailable.")?;
+        let inode = file.metadata().map_err(io)?.ino();
+        Ok(format!("macos:{volume}:{inode}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        file_identity(file)
+    }
 }
 
 #[cfg(unix)]
