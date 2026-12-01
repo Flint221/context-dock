@@ -20,16 +20,23 @@ import { useUnsavedChanges } from "../draftGuard";
 import { beginOperation } from "../operations";
 import { OperationStatus } from "./OperationStatus";
 import { Modal } from "./Modal";
-const key = (path: string) => path.replaceAll("\\", "/").toLowerCase();
-const ruleSignature = (rules: PathRule[]) =>
+import { selectionPathKey } from "../format";
+const ruleSignature = (rules: PathRule[], literalPaths: boolean) =>
   JSON.stringify(
     rules
-      .map((r) => ({ path: key(r.path), kind: r.kind }))
+      .map((r) => ({
+        path: selectionPathKey(r.path, literalPaths),
+        kind: r.kind,
+      }))
       .sort(
         (a, b) => a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind),
       ),
   );
-const pathIncluded = (rules: PathRule[], path: string) =>
+const pathIncluded = (
+  rules: PathRule[],
+  path: string,
+  key: (path: string) => string,
+) =>
   !rules.some(
     (r) =>
       key(r.path) === key(path) ||
@@ -60,8 +67,8 @@ function nodes(view: PathSelectionView): Node {
     status: string,
     isNew = false,
   ): Node => {
-    path = path.replaceAll("\\", "/");
-    const id = key(path);
+    path = view.literalPaths ? path : path.replaceAll("\\", "/");
+    const id = selectionPathKey(path, view.literalPaths);
     const existing = map.get(id);
     if (existing) return existing;
     const split = path.lastIndexOf("/");
@@ -98,6 +105,7 @@ function TreeRow({
   disabled,
   forget,
   forgetDisabled,
+  literalPaths,
   ancestorExcluded = false,
 }: {
   node: Node;
@@ -106,11 +114,13 @@ function TreeRow({
   disabled: boolean;
   forget: (path: string) => void;
   forgetDisabled: boolean;
+  literalPaths: boolean;
   ancestorExcluded?: boolean;
 }) {
   const [open, setOpen] = useState(node.path === "");
   const [limit, setLimit] = useState(100);
-  const included = pathIncluded(rules, node.path);
+  const key = (path: string) => selectionPathKey(path, literalPaths);
+  const included = pathIncluded(rules, node.path, key);
   const mixed =
     included &&
     node.kind === "folder" &&
@@ -180,6 +190,7 @@ function TreeRow({
               .map((child) => (
                 <TreeRow
                   key={key(child.path)}
+                  literalPaths={literalPaths}
                   node={child}
                   rules={rules}
                   toggle={toggle}
@@ -232,8 +243,11 @@ export function FolderTree({
   );
   const mounted = useRef(false);
   const guard = useUnsavedChanges();
+  const literalPaths = view?.literalPaths ?? false;
   const dirty =
-    !!view && ruleSignature(draft) !== ruleSignature(view.exclusions);
+    !!view &&
+    ruleSignature(draft, literalPaths) !==
+      ruleSignature(view.exclusions, literalPaths);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -297,7 +311,8 @@ export function FolderTree({
     setNotice("");
     try {
       const current = await registry.paths(project);
-      if (ruleSignature(current.exclusions) !== ruleSignature(draft)) {
+      const signature = ruleSignature(draft, literalPaths);
+      if (ruleSignature(current.exclusions, literalPaths) !== signature) {
         if (current.revision !== view.revision)
           throw new Error(
             "Saved folder choices changed. Discard this draft and reload before editing again.",
@@ -309,7 +324,7 @@ export function FolderTree({
           commandError = e;
         }
         const saved = await registry.paths(project);
-        if (ruleSignature(saved.exclusions) !== ruleSignature(draft))
+        if (ruleSignature(saved.exclusions, literalPaths) !== signature)
           throw (
             commandError ??
             new Error(
@@ -338,7 +353,7 @@ export function FolderTree({
       release();
       if (mounted.current) setBusy(false);
     }
-  }, [view, draft, project, changed, unavailable]);
+  }, [view, draft, project, changed, unavailable, literalPaths]);
   useLayoutEffect(
     () =>
       guard.register(`paths:${project}`, {
@@ -354,6 +369,7 @@ export function FolderTree({
     setNotice("");
     setError("");
     setDraft((previous) => {
+      const key = (path: string) => selectionPathKey(path, literalPaths);
       const path = key(node.path);
       const remaining = previous.filter(
         (r) =>
@@ -467,6 +483,7 @@ export function FolderTree({
       {root && (
         <ul className="folder-tree" aria-label="Project folder structure">
           <TreeRow
+            literalPaths={literalPaths}
             node={root}
             rules={draft}
             toggle={toggle}

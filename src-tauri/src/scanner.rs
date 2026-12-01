@@ -31,6 +31,7 @@ pub fn ignored_directory(name: &str) -> bool {
 fn excluded(e: &DirEntry) -> bool {
     e.depth() > 0
         && (e.file_name().to_string_lossy().starts_with("~$")
+            || (cfg!(target_os = "macos") && e.file_name().to_string_lossy().starts_with("._"))
             || is_link(e.path())
             || (e.file_type().is_dir() && ignored_directory(&e.file_name().to_string_lossy())))
 }
@@ -138,7 +139,7 @@ pub fn folders(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
                     );
                 }
                 if let Some(p) = e.path().strip_prefix(root).ok().and_then(|p| p.to_str()) {
-                    folders.push(p.replace('\\', "/"));
+                    folders.push(crate::path_selection::display(p));
                 }
             }
             Err(e) => warnings.push(e.to_string()),

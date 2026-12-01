@@ -110,6 +110,30 @@ async function ready() {
   );
   return user;
 }
+it("saves the exact Mac path when a backslash or case distinguishes it", async () => {
+  saved.literalPaths = true;
+  const paths = ["Drafts\\Plan.md", "Drafts\\plan.md", "Drafts/Plan.md"];
+  saved.entries.push(
+    ...paths.map((path) => ({ path, kind: "file" as const, status: "available" })),
+  );
+  const user = await ready();
+  for (const path of paths.slice(0, 2))
+    expect(
+      screen.getByRole("checkbox", { name: `Include ${path}` }),
+    ).toBeChecked();
+  await user.click(
+    screen.getByRole("checkbox", { name: `Include ${paths[0]}` }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(registry.savePaths).toHaveBeenCalledWith("p", 0, [
+      { path: paths[0], kind: "file" },
+    ]),
+  );
+  expect(
+    screen.getByRole("checkbox", { name: `Include ${paths[1]}` }),
+  ).toBeChecked();
+});
 it("shows a new file as excluded until its selection is saved", async () => {
   saved.entries.push({
     path: "Team_Tasks.md",

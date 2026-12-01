@@ -101,6 +101,7 @@ pub(crate) fn archive_destination(
         })
         .map_err(error)?;
     let mut q = db.prepare("SELECT CASE kind WHEN 'restore' THEN json_extract(payload,'$.archive.destination') ELSE json_extract(payload,'$.destination') END FROM operations WHERE project_id=?1 AND ((kind='archive' AND state NOT IN ('cancelled','restored')) OR (kind='restore' AND state NOT IN ('done','cancelled','restored')))").map_err(error)?;
+    let archive_key = |path: &str| crate::path_selection::display(path).to_lowercase();
     let mut occupied = q
         .query_map([project], |r| r.get::<_, Option<String>>(0))
         .map_err(error)?
@@ -108,27 +109,23 @@ pub(crate) fn archive_destination(
         .map_err(error)?
         .into_iter()
         .flatten()
-        .map(|p| crate::path_selection::normalized(&p))
+        .map(|p| archive_key(&p))
         .collect::<HashSet<_>>();
-    occupied.extend(
-        reserved
-            .iter()
-            .map(|p| crate::path_selection::normalized(p)),
-    );
+    occupied.extend(reserved.iter().map(|p| archive_key(p)));
     for index in 1..=10_000 {
         let candidate = if index == 1 {
             directory.join(name)
         } else {
             directory.join(format!("Archive {index}")).join(name)
         };
-        let relative = candidate.to_string_lossy().replace('\\', "/");
+        let relative = crate::path_selection::display(&candidate.to_string_lossy());
         let path = Path::new(&root).join(&candidate);
         let exists = match std::fs::symlink_metadata(&path) {
             Ok(_) => true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
             Err(e) => return Err(format!("Cannot check archive destination {relative}: {e}")),
         };
-        if !exists && !occupied.contains(&crate::path_selection::normalized(&relative)) {
+        if !exists && !occupied.contains(&archive_key(&relative)) {
             return Ok(relative);
         }
     }

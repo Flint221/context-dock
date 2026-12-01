@@ -43,6 +43,7 @@ export interface PathRule {
 }
 export interface PathSelectionView {
   revision: number;
+  literalPaths?: boolean;
   exclusions: PathRule[];
   entries: {
     path: string;

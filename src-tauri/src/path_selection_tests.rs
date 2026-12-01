@@ -10,6 +10,61 @@ fn folder(path: &str) -> Rule {
         kind: "folder".into(),
     }
 }
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_paths_keep_literal_names_and_pending_selection_across_case_renames() {
+    let t = tempdir().unwrap();
+    let root = t.path().join("project");
+    fs::create_dir_all(root.join("Drafts")).unwrap();
+    fs::create_dir(t.path().join("app")).unwrap();
+    let mut r = Registry::open(&t.path().join("app/registry.db")).unwrap();
+    let id = r.add("Project", root.to_str().unwrap()).unwrap();
+    r.configure_tracking(&id, true, false, vec![]).unwrap();
+
+    let literal = r"Drafts\Café?.md";
+    let nested = "Drafts/Café?.md";
+    for path in [literal, nested, "._Ignored.md"] {
+        fs::write(root.join(path), path).unwrap();
+    }
+    r.refresh(&id).unwrap();
+    let view = r.path_selection(&id).unwrap();
+    assert!(view.literal_paths);
+    assert!([literal, nested].iter().all(|path| view
+        .entries
+        .iter()
+        .any(|entry| entry.path == *path && entry.new)));
+    assert!(!view
+        .entries
+        .iter()
+        .any(|entry| entry.path == "._Ignored.md"));
+    let source = r
+        .snapshot()
+        .unwrap()
+        .documents
+        .into_iter()
+        .find(|document| document.relative_path == nested)
+        .unwrap();
+    let request = crate::review::ReviewRequest {
+        project: id.clone(),
+        paths: vec![literal.into()],
+        action: "approve".into(),
+    };
+    let plan = crate::review::preview(&r, &request).unwrap();
+    crate::review::apply(&mut r, &request, plan["token"].as_str().unwrap()).unwrap();
+    assert!(path_selection::allowed(&r.db, &id, literal).unwrap());
+    assert!(!path_selection::allowed(&r.db, &id, nested).unwrap());
+
+    // The default Mac APFS volume resolves the previous case to the renamed entry.
+    fs::rename(root.join("Drafts"), root.join("Temporary")).unwrap();
+    fs::rename(root.join("Temporary"), root.join("drafts")).unwrap();
+    if root.join(nested).exists() {
+        r.refresh(&id).unwrap();
+        let renamed = "drafts/Café?.md";
+        assert_eq!(r.source(&source.id).unwrap().relative, renamed);
+        assert!(!path_selection::allowed(&r.db, &id, renamed).unwrap());
+        assert_eq!(crate::review::pending(&r.db).unwrap()[0].path, renamed);
+    }
+}
 #[test]
 fn newly_discovered_unrelated_file_is_excluded_until_selected() {
     let t = tempdir().unwrap();
@@ -111,7 +166,12 @@ fn exclusions_cover_nested_future_files_persist_and_reinclude_without_losing_his
         .any(|e| e.path == "Empty" && e.kind == "folder"));
     let before =
         crate::cloud::rows(&r.db, "SELECT * FROM document_versions ORDER BY id", &[]).unwrap();
-    r.save_path_selection(&id, view.revision, vec![folder("DRAFTS")])
+    let exclusion = if path_selection::LITERAL_PATHS {
+        "Drafts"
+    } else {
+        "DRAFTS"
+    };
+    r.save_path_selection(&id, view.revision, vec![folder(exclusion)])
         .unwrap();
     assert_eq!(
         crate::cloud::rows(&r.db, "SELECT * FROM document_versions ORDER BY id", &[]).unwrap(),
@@ -129,7 +189,12 @@ fn exclusions_cover_nested_future_files_persist_and_reinclude_without_losing_his
         })
         .unwrap();
     assert_eq!(count, 3);
-    assert!(!path_selection::allowed(&r.db, &id, "drafts\\nested\\future.md").unwrap());
+    let future = if path_selection::LITERAL_PATHS {
+        "Drafts/Nested/future.md"
+    } else {
+        "drafts\\nested\\future.md"
+    };
+    assert!(!path_selection::allowed(&r.db, &id, future).unwrap());
     assert!(path_selection::allowed(&r.db, &id, "Drafts-copy/keep.md").unwrap());
     let v = r.path_selection(&id).unwrap();
     r.save_path_selection(&id, v.revision, vec![]).unwrap();
@@ -178,7 +243,10 @@ fn deleted_empty_folder_leaves_the_tree_but_keeps_its_saved_exclusion() {
         .entries
         .iter()
         .any(|e| e.path == "Documents/Report_v1.md" && e.kind == "file" && e.status == "missing"));
-    assert_eq!(view.exclusions, vec![folder("empty")]);
+    assert_eq!(
+        view.exclusions,
+        vec![folder(&path_selection::normalized("Empty"))]
+    );
 
     fs::create_dir(root.join("Empty")).unwrap();
     let view = r.path_selection(&id).unwrap();
@@ -197,15 +265,11 @@ fn invalid_stale_and_unverified_rule_writes_roll_back() {
     fs::create_dir(t.path().join("p")).unwrap();
     let mut r = Registry::open_legacy_fixture(&t.path().join("registry.db")).unwrap();
     let id = r.add("P", t.path().join("p").to_str().unwrap()).unwrap();
-    for path in [
-        "../escape",
-        "C:/absolute",
-        "/absolute",
-        "a//b",
-        "a/../b",
-        "a/.",
-        "a.",
-    ] {
+    let mut invalid_paths = vec!["../escape", "/absolute", "a//b", "a/../b", "a/."];
+    if !path_selection::LITERAL_PATHS {
+        invalid_paths.extend(["C:/absolute", "a."]);
+    }
+    for path in invalid_paths {
         assert!(r.save_path_selection(&id, 0, vec![folder(path)]).is_err());
         assert!(path_selection::rules(&r.db, &id).unwrap().is_empty());
     }
@@ -218,7 +282,7 @@ fn invalid_stale_and_unverified_rule_writes_roll_back() {
         .is_err());
     assert_eq!(
         path_selection::rules(&r.db, &id).unwrap(),
-        vec![folder("empty")]
+        vec![folder(&path_selection::normalized("Empty"))]
     );
     assert_eq!(path_selection::revision(&r.db, &id).unwrap(), 1);
 }

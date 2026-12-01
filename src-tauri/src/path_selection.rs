@@ -4,7 +4,7 @@ use crate::{
     registry::{error, Registry, Result},
     scanner,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{functions::FunctionFlags, params, Connection};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -28,14 +28,40 @@ pub struct Entry {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub revision: i64,
+    pub literal_paths: bool,
     pub exclusions: Vec<Rule>,
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
     pub cloud_pending: usize,
 }
 
+pub const LITERAL_PATHS: bool = cfg!(target_os = "macos");
+
+pub fn display(path: &str) -> String {
+    if LITERAL_PATHS {
+        path.to_owned()
+    } else {
+        path.replace('\\', "/")
+    }
+}
+
 pub fn normalized(path: &str) -> String {
-    path.replace('\\', "/").to_lowercase()
+    let path = display(path);
+    if LITERAL_PATHS {
+        path
+    } else {
+        path.to_lowercase()
+    }
+}
+
+pub fn register_sql(db: &Connection) -> Result<()> {
+    db.create_scalar_function(
+        "selection_path_key",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |row| Ok(normalized(&row.get::<String>(0)?)),
+    )
+    .map_err(error)
 }
 pub fn permits(rules: &[Rule], path: &str) -> bool {
     let path = normalized(path);
@@ -120,7 +146,7 @@ fn validate(input: Vec<Rule>) -> Result<Vec<Rule>> {
         let path = normalized(&rule.path);
         if !["file", "folder"].contains(&rule.kind.as_str())
             || path.len() > 4096
-            || path.contains(':')
+            || (!LITERAL_PATHS && path.contains(':'))
             || path.contains('\0')
             || path.starts_with('/')
             || (path.is_empty() && rule.kind != "folder")
@@ -129,8 +155,9 @@ fn validate(input: Vec<Rule>) -> Result<Vec<Rule>> {
                     p.is_empty()
                         || p == "."
                         || p == ".."
-                        || p.ends_with([' ', '.'])
-                        || p.chars().any(|c| c.is_control() || "*?<>|\"".contains(c))
+                        || (!LITERAL_PATHS
+                            && (p.ends_with([' ', '.'])
+                                || p.chars().any(|c| c.is_control() || "*?<>|\"".contains(c))))
                 }))
         {
             return Err("Choose valid paths relative to this project; absolute paths and traversal are not allowed.".into());
@@ -168,9 +195,9 @@ impl Registry {
             );
         }
         let latest = crate::latest_tracking::enabled(&self.db);
-        let sources=cloud::rows(&self.db,"SELECT s.relative_path,s.status,EXISTS(SELECT 1 FROM new_paths n WHERE n.project_id=s.project_id AND n.path=lower(replace(s.relative_path,char(92),'/'))) is_new FROM source_files s WHERE s.project_id=?1 AND s.status!='archived' AND NOT(?2 AND s.status='missing' AND s.disposition NOT IN ('tracked','superseded'))",&[&project,&latest])?;
+        let sources=cloud::rows(&self.db,"SELECT s.relative_path,s.status,EXISTS(SELECT 1 FROM new_paths n WHERE n.project_id=s.project_id AND n.path=selection_path_key(s.relative_path)) is_new FROM source_files s WHERE s.project_id=?1 AND s.status!='archived' AND NOT(?2 AND s.status='missing' AND s.disposition NOT IN ('tracked','superseded'))",&[&project,&latest])?;
         for s in sources {
-            let path = cloud::s(&s, "relative_path").replace('\\', "/");
+            let path = display(cloud::s(&s, "relative_path"));
             entries.insert(
                 normalized(&path),
                 Entry {
@@ -197,6 +224,7 @@ impl Registry {
         }
         Ok(View {
             revision: revision(&self.db, project)?,
+            literal_paths: LITERAL_PATHS,
             exclusions,
             entries: entries.into_values().collect(),
             warnings,

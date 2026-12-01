@@ -28,3 +28,6 @@ export function versionName(
   );
   return label ? `v${label[1]}` : `Saved revision ${revision}`;
 }
+export function selectionPathKey(path: string, literal = false) {
+  return literal ? path : path.replaceAll("\\", "/").toLowerCase();
+}

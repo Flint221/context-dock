@@ -14,6 +14,7 @@ pub const SOURCE_MISSING: &str = "Selected project files are missing or inaccess
 pub const SOURCE_BUSY: &str = "A selected document is temporarily locked or unreadable. Close the editor or wait for saving to finish; automatic sync will resume once it is readable.";
 pub fn connect(path: &Path) -> Result<Connection> {
     let db = Connection::open(path).map_err(error)?;
+    crate::path_selection::register_sql(&db)?;
     db.busy_timeout(std::time::Duration::from_secs(10))
         .map_err(error)?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")

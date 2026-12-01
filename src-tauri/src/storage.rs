@@ -21,6 +21,11 @@ pub fn directory_guard(path: &Path) -> Result<File> {
     }
     let mut options = OpenOptions::new();
     options.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
@@ -92,6 +97,11 @@ pub(crate) fn temporary_editor_read(message: &str) -> bool {
 pub fn locked_read(path: &Path, for_move: bool) -> Result<File> {
     let mut opts = OpenOptions::new();
     opts.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;

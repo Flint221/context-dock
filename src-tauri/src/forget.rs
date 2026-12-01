@@ -42,7 +42,7 @@ impl Registry {
             return Err("Complete a successful folder scan before forgetting a file. An unreadable folder is not a deleted file.".into());
         }
         let path = path_selection::normalized(path);
-        let sources = cloud::rows(&self.db,"SELECT * FROM source_files WHERE project_id=?1 AND lower(replace(relative_path,char(92),'/'))=?2", &[&project,&path])?;
+        let sources = cloud::rows(&self.db,"SELECT * FROM source_files WHERE project_id=?1 AND selection_path_key(relative_path)=?2", &[&project,&path])?;
         let source = sources
             .first()
             .ok_or("This file is no longer in discovery. Reload the folder tree.")?;
@@ -52,7 +52,7 @@ impl Registry {
         if s(source, "status") != "missing" {
             return Err("Only a confirmed missing file can be forgotten. This file is present or inaccessible; nothing was removed.".into());
         }
-        let versions = cloud::rows(&self.db,"SELECT v.* FROM document_versions v JOIN documents d ON d.id=v.document_id WHERE d.project_id=?1 AND lower(replace(v.source_relative,char(92),'/'))=?2 ORDER BY v.id", &[&project,&path])?;
+        let versions = cloud::rows(&self.db,"SELECT v.* FROM document_versions v JOIN documents d ON d.id=v.document_id WHERE d.project_id=?1 AND selection_path_key(v.source_relative)=?2 ORDER BY v.id", &[&project,&path])?;
         let mut documents = BTreeSet::from([s(source, "document_id").to_string()]);
         documents.extend(versions.iter().map(|v| s(v, "document_id").to_string()));
         let mut blockers = BTreeSet::new();
@@ -219,7 +219,7 @@ impl Registry {
             tx.execute("UPDATE documents SET active_source_id=(SELECT id FROM source_files WHERE document_id=?1 ORDER BY CASE status WHEN 'available' THEN 0 ELSE 1 END,relative_path LIMIT 1) WHERE id=?1 AND (active_source_id IS NULL OR NOT EXISTS(SELECT 1 FROM source_files WHERE id=active_source_id))",[document]).map_err(error)?;
             if review.excluded_documents.contains(document) {
                 // Forget must not silently select the replacement source/history.
-                tx.execute("INSERT OR IGNORE INTO path_exclusions(project_id,path,kind) SELECT ?1,lower(replace(s.relative_path,char(92),'/')),'file' FROM documents d JOIN source_files s ON s.id=d.active_source_id WHERE d.id=?2",params![project,document]).map_err(error)?;
+                tx.execute("INSERT OR IGNORE INTO path_exclusions(project_id,path,kind) SELECT ?1,selection_path_key(s.relative_path),'file' FROM documents d JOIN source_files s ON s.id=d.active_source_id WHERE d.id=?2",params![project,document]).map_err(error)?;
             }
             let empty:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM source_files WHERE document_id=?1) AND NOT EXISTS(SELECT 1 FROM document_versions WHERE document_id=?1)",[document],|r|r.get(0)).map_err(error)?;
             if empty {

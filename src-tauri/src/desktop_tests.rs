@@ -252,7 +252,7 @@ fn review_refuses_changed_files_stale_rules_excluded_folders_and_removed_project
     let revision = path_selection::revision(&f.r.db, &f.id).unwrap();
     let mut rules = path_selection::rules(&f.r.db, &f.id).unwrap();
     rules.push(Rule {
-        path: "secret".into(),
+        path: path_selection::normalized("Secret"),
         kind: "folder".into(),
     });
     f.r.save_path_selection(&f.id, revision, rules).unwrap();

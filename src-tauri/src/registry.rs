@@ -15,6 +15,7 @@ pub struct Registry {
 impl Registry {
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open(path).map_err(error)?;
+        crate::path_selection::register_sql(&db)?;
         db.busy_timeout(std::time::Duration::from_secs(10))
             .map_err(error)?;
         db.execute_batch(
@@ -236,6 +237,11 @@ impl Registry {
                     )
                     .map_err(error)?;
                 let mut selection_changed = false;
+                #[cfg(target_os = "macos")]
+                if complete && previously_scanned && crate::latest_tracking::enabled(&tx) {
+                    selection_changed =
+                        refresh_macos_spellings(&tx, id, Path::new(&path), &scan.files)?;
+                }
                 tx.execute(
                     "UPDATE source_files SET status=?1 WHERE project_id=?2 AND status!='archived'",
                     params![if complete { "missing" } else { "unavailable" }, id],
@@ -363,6 +369,85 @@ impl Registry {
             theme,
         })
     }
+}
+#[cfg(target_os = "macos")]
+fn refresh_macos_spellings(
+    db: &Connection,
+    project: &str,
+    root: &Path,
+    files: &[scanner::Observed],
+) -> Result<bool> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut q = db
+        .prepare("SELECT relative_path FROM source_files WHERE project_id=?1")
+        .map_err(error)?;
+    let known = q
+        .query_map([project], |r| r.get::<_, String>(0))
+        .map_err(error)?
+        .collect::<std::result::Result<HashSet<_>, _>>()
+        .map_err(error)?;
+    let new = files
+        .iter()
+        .filter(|file| !known.contains(&file.relative))
+        .map(|file| (Path::new(&file.relative), file))
+        .collect::<HashMap<_, _>>();
+    if new.is_empty() {
+        return Ok(false);
+    }
+    let listed = files
+        .iter()
+        .map(|file| file.relative.as_str())
+        .collect::<HashSet<_>>();
+    let mut candidates = HashMap::<_, Vec<_>>::new();
+    for old in known.iter().filter(|path| !listed.contains(path.as_str())) {
+        // A case-sensitive volume can contain both spellings. Accept an alias
+        // only if the filesystem resolves the old spelling to the new entry.
+        let Ok(actual) = std::fs::canonicalize(root.join(old)) else {
+            continue;
+        };
+        let Ok(relative) = actual.strip_prefix(root) else {
+            continue;
+        };
+        if new.contains_key(relative) && crate::storage::checked(root, old, false).is_ok() {
+            candidates.entry(relative.to_owned()).or_default().push(old);
+        }
+    }
+
+    let mut changed = false;
+    for (path, aliases) in candidates {
+        let [old] = aliases.as_slice() else { continue };
+        let file = new[path.as_path()];
+        let relative = &file.relative;
+        db.execute(
+            "UPDATE source_files SET path_key=?3,relative_path=?3 WHERE project_id=?1 AND relative_path=?2",
+            params![project, old, relative],
+        ).map_err(error)?;
+        db.execute(
+            "INSERT OR IGNORE INTO document_aliases(project_id,parent_key,stem,kind,document_id)
+             SELECT project_id,?3,?4,kind,document_id FROM source_files WHERE project_id=?1 AND relative_path=?2 AND disposition IN ('tracked','superseded')",
+            params![project, relative, crate::matching::parent_key(relative), crate::matching::stem(&file.name).normalized],
+        ).map_err(error)?;
+        db.execute(
+            "UPDATE OR IGNORE new_paths SET path=?3 WHERE project_id=?1 AND path=?2",
+            params![project, old, relative],
+        )
+        .map_err(error)?;
+        for (before, after) in Path::new(old)
+            .ancestors()
+            .zip(Path::new(relative).ancestors())
+        {
+            if before != after {
+                db.execute(
+                    "UPDATE OR IGNORE path_exclusions SET path=?3 WHERE project_id=?1 AND path=?2",
+                    params![project, before.to_str(), after.to_str()],
+                )
+                .map_err(error)?;
+            }
+        }
+        changed = true;
+    }
+    Ok(changed)
 }
 fn valid_name(name: &str) -> Result<&str> {
     let n = name.trim();

@@ -45,7 +45,7 @@ fn latest_tracking_excluded_moves_keep_word_and_markdown_identities_after_forget
             &project,
             revision,
             vec![crate::path_selection::Rule {
-                path: "chat context".into(),
+                path: "Chat Context".into(),
                 kind: "folder".into(),
             }],
         )
@@ -129,7 +129,11 @@ fn latest_tracking_excluded_moves_keep_word_and_markdown_identities_after_forget
         let rules = view
             .exclusions
             .into_iter()
-            .filter(|rule| !rule.path.starts_with("chat context"))
+            .filter(|rule| {
+                !rule
+                    .path
+                    .starts_with(&crate::path_selection::normalized("Chat Context"))
+            })
             .collect();
         r.save_path_selection(&project, revision, rules).unwrap();
         r.reconcile(&project, "manual_refresh", &HashSet::new(), true)
@@ -185,7 +189,7 @@ fn latest_tracking_excluded_move_detection_retains_changed_copies_ambiguity_and_
             &project,
             rev,
             vec![crate::path_selection::Rule {
-                path: "chat context".into(),
+                path: "Chat Context".into(),
                 kind: "folder".into(),
             }],
         )
@@ -247,10 +251,9 @@ fn latest_tracking_excluded_move_detection_retains_changed_copies_ambiguity_and_
         assert!(
             view.entries
                 .iter()
-                .any(
-                    |e| crate::path_selection::normalized(&e.path) == destination.to_lowercase()
-                        && e.new
-                ),
+                .any(|e| crate::path_selection::normalized(&e.path)
+                    == crate::path_selection::normalized(&destination)
+                    && e.new),
             "{scenario}"
         );
         assert!(!crate::path_selection::allowed(&r.db, &project, &destination).unwrap());

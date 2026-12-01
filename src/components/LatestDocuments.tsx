@@ -8,7 +8,7 @@ import type {
   PathSelectionView,
 } from "../types";
 import { beginOperation } from "../operations";
-import { date } from "../format";
+import { date, selectionPathKey } from "../format";
 
 export function LatestDocuments({
   project,
@@ -96,13 +96,15 @@ export function LatestDocuments({
   const selected = (family: Family) => {
     const source = view?.sources.find((s) => s.id === family.activeSourceId);
     if (!source || !selection) return true;
-    const path = source.relativePath.replaceAll("\\", "/").toLowerCase();
-    return !selection.exclusions.some(
-      (r) =>
-        path === r.path.toLowerCase() ||
-        (r.kind === "folder" &&
-          (!r.path || path.startsWith(`${r.path.toLowerCase()}/`))),
-    );
+    const path = selectionPathKey(source.relativePath, selection.literalPaths);
+    return !selection.exclusions.some((rule) => {
+      const rulePath = selectionPathKey(rule.path, selection.literalPaths);
+      return (
+        path === rulePath ||
+        (rule.kind === "folder" &&
+          (!rulePath || path.startsWith(`${rulePath}/`)))
+      );
+    });
   };
   const families =
     view?.families.filter(

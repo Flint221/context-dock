@@ -1109,7 +1109,7 @@ fn drive_publication_excluded_moved_source_cannot_update_the_cloud() {
     f.registry
         .db
         .execute(
-            "INSERT INTO path_exclusions(project_id,path,kind) VALUES(?1,'excluded','folder')",
+            "INSERT INTO path_exclusions(project_id,path,kind) VALUES(?1,selection_path_key('Excluded'),'folder')",
             [&f.project],
         )
         .unwrap();

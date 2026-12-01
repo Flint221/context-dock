@@ -23,7 +23,7 @@ pub struct PendingFile {
 pub fn pending(db: &Connection) -> Result<Vec<PendingFile>> {
     // Keep the discovery marker and its default exclusion so a returning file
     // still needs review. Only available files belong in the inbox.
-    let rows=cloud::rows(db,"SELECT p.id project_id,p.name project_name,s.relative_path path,s.kind,s.size,s.status,s.modified_at modified FROM new_paths n JOIN projects p ON p.id=n.project_id JOIN source_files s ON s.project_id=n.project_id AND lower(replace(s.relative_path,char(92),'/'))=n.path WHERE p.removed_at IS NULL AND s.status='available' ORDER BY p.name,s.relative_path",&[])?;
+    let rows=cloud::rows(db,"SELECT p.id project_id,p.name project_name,s.relative_path path,s.kind,s.size,s.status,s.modified_at modified FROM new_paths n JOIN projects p ON p.id=n.project_id JOIN source_files s ON s.project_id=n.project_id AND selection_path_key(s.relative_path)=n.path WHERE p.removed_at IS NULL AND s.status='available' ORDER BY p.name,s.relative_path",&[])?;
     let mut entries = vec![];
     let mut folder_rules = std::collections::HashMap::<String, Vec<Rule>>::new();
     for row in rows {
@@ -41,7 +41,7 @@ pub fn pending(db: &Connection) -> Result<Vec<PendingFile>> {
             entries.push(PendingFile {
                 project_id: project.into(),
                 project_name: s(&row, "project_name").into(),
-                path: s(&row, "path").replace('\\', "/"),
+                path: path_selection::display(s(&row, "path")),
                 kind: s(&row, "kind").into(),
                 size: n(&row, "size"),
                 status: s(&row, "status").into(),
